@@ -16,8 +16,9 @@ Read this index, then use the matching feature file. Each file name is also the 
 - [Show less](./show-less.md) covers the optional collapse button.
 - [Placement](./placement.md) covers inline and below buttons, and resizing between them.
 - [Limits](./limits.md) covers `maxChars`, `grace`, and text too short to cut.
+- [Line breaks](./line-breaks.md) covers `maxChars` in text that wraps inside an unbroken run: CJK, hyphens, and emoji.
 - [First paint](./first-paint.md) covers the page before the script runs, the handover, and print.
 
 ## Not covered
 
-Report these as unverified: `fade` and custom animations, `onToggle`, `expand()`, `collapse()` and `toggle()`, buttons rendered conditionally, right-to-left text, scaled containers, posts sharing a parent, Safari, and Firefox.
+Report these as unverified: `fade` and custom animations, `onToggle`, `expand()`, `collapse()` and `toggle()`, buttons rendered conditionally, right-to-left text, `hyphens: auto`, scaled containers, posts sharing a parent, Safari, and Firefox.

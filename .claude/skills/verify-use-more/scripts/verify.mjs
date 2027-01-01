@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { LINE_BREAKS, SHOWN } from '../app/line-breaks.mjs'
 
 const SKILL = fileURLToPath(new URL('..', import.meta.url))
 const REPO = resolve(SKILL, '../../..')
@@ -80,6 +81,20 @@ const look = text => text.evaluate(p => {
   }
   const seen = words.filter(w => w.seen)
   return { seen, total: words.length, lines: new Set(seen.map(w => w.y)).size, last: seen.at(-1), next: words.find(w => !w.seen) }
+})
+
+const linesOf = text => text.evaluate(p => {
+  const edge = p.getBoundingClientRect().bottom
+  const lines = [], range = document.createRange(), node = p.firstChild
+  for (const { segment, index } of new Intl.Segmenter().segment(node.data)) {
+    range.setStart(node, index)
+    range.setEnd(node, index + segment.length)
+    // after a soft-hyphen break, Chrome also returns the hyphen's rect on the line above: the character's own is last
+    const r = [...range.getClientRects()].findLast(r => r.width > 0), y = r && (r.top + r.bottom) / 2, last = lines.at(-1)
+    if (r && (!last || y - last.y > r.height / 2)) lines.push({ y, text: segment, seen: y < edge })
+    else last.text += segment
+  }
+  return lines.map(({ text, seen }) => ({ text, seen }))
 })
 
 const settled = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'))
@@ -186,6 +201,27 @@ const FEATURES = {
       assert.equal((await look(past.text)).lines, 3)
       assert.ok(await past.more.isVisible())
       await shot(page, past.article, 'past-grace')
+    })
+  },
+
+  async 'line-breaks'(run, shot) {
+    await withPage(run, {}, async page => {
+      const wrong = []
+      for (const { name, lines } of LINE_BREAKS) {
+        for (const [limit, shown] of [['limit at a line end', SHOWN], ['limit one under', SHOWN - 1]]) {
+          const { article, text, more } = post(page, `${name}, ${limit}`)
+          await more.waitFor()
+          const actual = await linesOf(text)
+          assert.deepEqual(actual.map(l => l.text), lines, `${name} wraps differently in this browser`)
+          const seen = actual.filter(l => l.seen).length
+          const label = await more.textContent(), expected = lines[shown - 1].endsWith('。') ? 'Show more' : '… Show more'
+          const ok = seen === shown && label === expected
+          console.log(`  ${ok ? 'ok   ' : 'WRONG'} ${name}, ${limit}: expected ${shown} lines and "${expected}", got ${seen} and "${label}"`)
+          if (!ok) wrong.push(`${name}, ${limit}`)
+          await shot(page, article, `${name}-${limit}`.toLowerCase().replaceAll(' ', '-'))
+        }
+      }
+      assert.deepEqual(wrong, [], 'the cut is on the wrong line')
     })
   },
 
