@@ -101,6 +101,21 @@ function baselineIn(b, k) {
   return null
 }
 
+function wordEndOnLine(range, node, start, end, line) {
+  const fits = i => {
+    range.setEnd(node, i)
+    return ![...range.getClientRects()].some(q => q.height > 0 && (q.top + q.bottom) / 2 > line.bottom)
+  }
+  if (fits(end)) return end
+  let lo = start, hi = end - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (fits(mid)) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
 /* The text's rendered lines, in the element's own px (a scaled ancestor divided out), relative to its border
    box. Every word's rects, grouped into lines by their middles; a line box is never shorter than the
    line-height, and grows to hold a taller inline item (an emoji image, a chip). Each line keeps its last
@@ -125,7 +140,11 @@ export function measure(el, { chars = false } = {}) {
       for (let m; (m = re.exec(s));) {
         range.setStart(n, m.index)
         range.setEnd(n, m.index + m[0].length)
-        for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end: at + m.index + m[0].length, word: m[0], block, base: desc == null ? null : r.bottom - desc * k })
+        const parts = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0)
+        for (const r of parts) {
+          const end = wordEndOnLine(range, n, m.index, m.index + m[0].length, r)
+          rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end: at + end, word: s.slice(m.index, end), block, base: desc == null ? null : r.bottom - desc * k })
+        }
       }
       full += s
       at += s.length
