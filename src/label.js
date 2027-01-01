@@ -102,16 +102,14 @@ function baselineIn(b, k) {
 }
 
 function wordEndOnLine(range, node, start, end, line) {
-  const fits = i => {
-    range.setEnd(node, i)
-    return ![...range.getClientRects()].some(q => q.height > 0 && (q.top + q.bottom) / 2 > line.bottom)
-  }
-  if (fits(end)) return end
-  let lo = start, hi = end - 1
+  let lo = start, hi = end
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1
-    if (fits(mid)) lo = mid
-    else hi = mid - 1
+    // only the part not yet known to fit: a range from the word's start returns a rect for every line above
+    range.setStart(node, lo)
+    range.setEnd(node, mid)
+    if ([...range.getClientRects()].some(q => q.height > 0 && (q.top + q.bottom) / 2 > line.bottom)) hi = mid - 1
+    else lo = mid
   }
   return lo
 }
@@ -119,13 +117,15 @@ function wordEndOnLine(range, node, start, end, line) {
 /* The text's rendered lines, in the element's own px (a scaled ancestor divided out), relative to its border
    box. Every word's rects, grouped into lines by their middles; a line box is never shorter than the
    line-height, and grows to hold a taller inline item (an emoji image, a chip). Each line keeps its last
-   word's baseline. Empty lines inside one block (<br><br>, a pre-line "\n\n") become blank lines. */
+   word's baseline. Empty lines inside one block (<br><br>, a pre-line "\n\n") become blank lines.
+   Finding where a wrapped word leaves a line takes a search of the layout, so endChar and lastWord are getters
+   that search when read: read them before anything moves. */
 export function measure(el, { chars = false } = {}) {
   const k = scaleOf(el), box = el.getBoundingClientRect(), cs = getComputedStyle(el)
   const px = v => parseFloat(v) || 0
   let lh = px(cs.lineHeight)
   if (!(lh > 0)) lh = px(cs.fontSize) * 1.2
-  const rects = []   // { top, bottom, left, right, end, word }
+  const rects = []   // { top, bottom, left, right, end, word, endHere }   end: the whole word's; word(), endHere(): of its part on this line
   const range = document.createRange()
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   let at = 0, full = ''
@@ -140,17 +140,19 @@ export function measure(el, { chars = false } = {}) {
       for (let m; (m = re.exec(s));) {
         range.setStart(n, m.index)
         range.setEnd(n, m.index + m[0].length)
-        const parts = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0)
-        for (const r of parts) {
-          const end = wordEndOnLine(range, n, m.index, m.index + m[0].length, r)
-          rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end: at + end, word: s.slice(m.index, end), block, base: desc == null ? null : r.bottom - desc * k })
+        const start = m.index, end = start + m[0].length, from = at + start
+        for (const r of range.getClientRects()) {
+          if (!(r.width > 0 && r.height > 0)) continue
+          const word = () => s.slice(start, wordEndOnLine(range, n, start, end, r))
+          rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end: at + end, word, endHere: () => from + word().length, block, base: desc == null ? null : r.bottom - desc * k })
         }
       }
       full += s
       at += s.length
     } else if (MEDIA.test(n.tagName)) {
       const r = n.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0) rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end: at, word: '', block: info(n.parentElement).block, base: null })
+      const end = at
+      if (r.width > 0 && r.height > 0) rects.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, end, word: null, endHere: () => end, block: info(n.parentElement).block, base: null })
     }
   }
   rects.sort((a, b) => (a.top + a.bottom) - (b.top + b.bottom))
@@ -161,7 +163,7 @@ export function measure(el, { chars = false } = {}) {
     if (row) {
       row.top = Math.min(row.top, r.top); row.bottom = Math.max(row.bottom, r.bottom)
       row.left = Math.min(row.left, r.left); row.right = Math.max(row.right, r.right)
-      if (r.end >= row.end) { row.end = r.end; if (r.word) { row.word = r.word; row.base = r.base } }
+      if (r.end >= row.end) { row.end = r.end; row.endHere = r.endHere; if (r.word) { row.word = r.word; row.base = r.base } }
     } else rows.push({ ...r })
   }
   rows.sort((a, b) => a.top - b.top)
@@ -172,8 +174,8 @@ export function measure(el, { chars = false } = {}) {
       bottom: Math.max(c + lh / 2, (r.bottom - box.top) / k),
       left: (r.left - box.left) / k,
       right: (r.right - box.left) / k,
-      endChar: chars ? graphemes(full.slice(0, r.end)) : r.end,
-      lastWord: r.word,
+      get endChar() { return chars ? graphemes(full.slice(0, r.endHere())) : r.endHere() },
+      get lastWord() { return r.word?.() ?? '' },
       baseline: r.base == null ? null : (r.base - box.top) / k,
       block: r.block,
     }
@@ -200,7 +202,7 @@ export function measure(el, { chars = false } = {}) {
     if (count < 1) continue
     const blanks = Array.from({ length: count }, (_, j) => ({
       top: a.bottom + j * lh, bottom: a.bottom + (j + 1) * lh, left: a.left, right: a.left,
-      endChar: a.endChar, lastWord: '', baseline: null, blank: true, block: a.block,
+      get endChar() { return a.endChar }, lastWord: '', baseline: null, blank: true, block: a.block,
     }))
     lines.splice(i, 0, ...blanks)
   }
