@@ -23,7 +23,8 @@
 
   layout (from measure(), in the element's own px, relative to its border box):
     lines: [{ top, bottom, left, right, endChar, lastWord, baseline?, blank? }]   top/bottom: the line box,
-      never less than the line-height; baseline: the last word's baseline; blank: an empty line
+      never less than the line-height; baseline: the last word's baseline; blank: an empty line.
+      measure() finds endChar and lastWord only when they are read, so read no more of them than the cut needs
     lh, contentLeft, contentRight, bottomInset (padding + border under the text), dir, space (a space's width)
 */
 
@@ -37,7 +38,7 @@ export function plan(layout, o = {}) {
   let n = Math.min(Math.max(1, Math.floor(o.lines ?? 3)), L)
   if (o.maxChars != null) {
     let fit = 0
-    while (fit < L && lines[fit].endChar <= o.maxChars) fit++
+    while (fit < n && lines[fit].endChar <= o.maxChars) fit++
     n = Math.min(n, Math.max(1, fit))   // snap back to the last whole line within the ceiling
   }
   if (n >= L) return null
