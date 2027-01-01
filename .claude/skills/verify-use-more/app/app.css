@@ -1,0 +1,5 @@
+body { margin: 16px; font: 16px/24px monospace; }
+main { max-width: 60ch; }
+h1, h2 { font: inherit; font-weight: bold; margin: 16px 0 0; }
+p { margin: 0; white-space: pre-line; }
+button { font: inherit; padding: 0; border: 0; background: none; color: #0645ad; }
