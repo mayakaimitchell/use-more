@@ -42,11 +42,12 @@
   "author": "Maya Kai",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mayamitchell25/use-more.git"
+    "url": "git+https://github.com/mayakaimitchell/use-more.git"
   },
   "bugs": {
-    "url": "https://github.com/mayamitchell25/use-more/issues"
+    "url": "https://github.com/mayakaimitchell/use-more/issues"
   },
+  "homepage": "https://github.com/mayakaimitchell/use-more#readme",
   "license": "MIT",
   "scripts": {
     "test": "node --test test/"
