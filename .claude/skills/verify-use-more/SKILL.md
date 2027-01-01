@@ -44,6 +44,18 @@ Run the unit tests as well. `npm test` fails on Node 24, so use this command:
 node --test "test/**/*.test.js"
 ```
 
+## Benchmark
+
+After a change to `measure()` or `plan()`, compare it with the commits that matter:
+
+```sh
+.claude/skills/verify-use-more/scripts/bench-measure.mjs <run> main HEAD
+```
+
+It measures each ref and the working tree in one Chrome page, on unbroken CJK text of 300, 1,000, and 5,000 characters. The versions take turns for 31 samples each. It uses `<run>` only for its Playwright and esbuild, so a stale build is fine. Run nothing else at the same time.
+
+Compare `measure() + plan()`, which is what a post pays per layout. `no maxChars` and `maxChars, 3 lines` use the default three lines. `maxChars only` sets no line limit that matters, so almost every line counts.
+
 ## Evidence
 
 Each feature writes a screenshot and an ARIA snapshot per state to `<run>/evidence/<feature>/`. Open the screenshots before you claim a pass.
