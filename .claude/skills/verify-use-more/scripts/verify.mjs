@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { LINE_BREAKS, SHOWN } from '../app/line-breaks.mjs'
 import { SCREEN_READER, SHOWN as READ_LINES } from '../app/screen-reader.mjs'
 
@@ -14,6 +15,13 @@ const REPO = resolve(SKILL, '../../..')
 const WIDE = { width: 800, height: 900 }
 const NARROW = { width: 440, height: 900 }
 const LINE = 24
+const SITE = 'https://verify.test/'
+const FIRST_PAINT = [
+  { name: 'Forced below', button: 'button below' },
+  { name: 'Auto placement', button: 'button inline' },
+  { name: 'Short', button: 'too short to cut' },
+  { name: 'Max chars', button: 'cut by maxChars' },
+]
 
 function launch() {
   const run = mkdtempSync(join(tmpdir(), 'verify-use-more-'))
@@ -30,7 +38,7 @@ function launch() {
   console.log(run)
 }
 
-async function withPage(run, options, fn) {
+async function withPage(run, { open = page => page.goto(pathToFileURL(join(run, 'app/index.html')).href), ...options }, fn) {
   const { chromium } = createRequire(join(run, 'app/'))('playwright-core')
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
@@ -39,13 +47,35 @@ async function withPage(run, options, fn) {
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', m => { if (['error', 'warning'].includes(m.type())) errors.push(m.text()) })
-    await page.goto(pathToFileURL(join(run, 'app/index.html')).href)
-    await fn(page, browser.version())
+    const opened = await open(page)
+    await fn(page, browser.version(), opened)
     assert.deepEqual(errors, [], 'the page logged errors or warnings')
   } finally {
     await browser.close()
   }
 }
+
+// the server's HTML painted, with the app's bundle still on its way: hydrate() lets it arrive
+const heldBundle = run => async page => {
+  const bundle = Promise.withResolvers()
+  await page.route(`${SITE}**`, async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || 'index.html'
+    if (file === 'client.js') await bundle.promise
+    await route.fulfill({ path: join(run, 'app', file) })
+  })
+  await page.goto(SITE, { waitUntil: 'commit' })
+  await page.locator('script[src="client.js"]').waitFor({ state: 'attached' })
+  await painted(page)
+  return {
+    async hydrate() {
+      bundle.resolve()
+      await page.waitForLoadState('load')
+      await post(page, 'Quick start').article.locator('[aria-hidden=true]').waitFor()
+      await painted(page)
+    },
+  }
+}
+const painted = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
 
 async function doctor(run) {
   const installed = join(run, 'app/node_modules/use-more')
@@ -98,6 +128,21 @@ const linesOf = text => text.evaluate(p => {
   return lines.map(({ text, seen }) => ({ text, seen }))
 })
 
+// hit testing skips what overflow or clip-path hides, so this finds the words on screen even outside the text's box
+const readable = async text => {
+  await text.scrollIntoViewIfNeeded()
+  return text.evaluate(p => {
+    const range = document.createRange(), node = p.firstChild
+    return [...node.data.matchAll(/\S+/g)].filter(m => {
+      range.setStart(node, m.index)
+      range.setEnd(node, m.index + m[0].length)
+      const r = range.getBoundingClientRect()
+      return p.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+    }).map(m => m[0]).join(' ')
+  })
+}
+
+const slug = name => name.toLowerCase().replaceAll(' ', '-')
 const settled = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'))
 const assertUnmoved = (before, after) => {
   const moved = before.seen.filter((w, i) => w.x !== after.seen[i].x || w.y !== after.seen[i].y)
@@ -246,26 +291,44 @@ const FEATURES = {
   },
 
   async 'first-paint'(run, shot) {
-    let before
+    let unscripted
     await withPage(run, { javaScriptEnabled: false }, async page => {
       const { article, text, more } = post(page, 'Forced below')
-      const box = await text.boundingBox()
-      assert.equal(box.height, 2 * LINE, 'the text is not held at two lines before the script runs')
-      assert.equal(await more.count(), 0, 'Show more is offered before the script runs')
-      before = (await article.boundingBox()).height
+      assert.equal((await text.boundingBox()).height, 2 * LINE, 'the text is not held at two lines with JavaScript off')
+      assert.equal(await more.count(), 0, 'Show more is offered with JavaScript off')
+      unscripted = (await article.boundingBox()).height
       await shot(page, article, 'no-script')
     })
-    await withPage(run, {}, async page => {
+    const wrong = []
+    await withPage(run, { open: heldBundle(run) }, async (page, _, { hydrate }) => {
+      const see = async name => {
+        const { article, text, more } = post(page, name)
+        const words = await readable(text), box = await article.boundingBox()
+        const button = await more.count() ? await more.boundingBox() : null
+        return { height: box.height, words, button: button && { ...button, x: button.x - box.x, y: button.y - box.y } }
+      }
+      const before = {}
+      for (const { name } of FIRST_PAINT) {
+        before[name] = await see(name)
+        await shot(page, post(page, name).article, `${slug(name)}-before-hydration`)
+      }
+      await hydrate()
+      for (const { name, button } of FIRST_PAINT) {
+        const was = before[name], now = await see(name)
+        const differs = ['height', 'words', 'button'].filter(k => !isDeepStrictEqual(was[k], now[k]))
+        console.log(`  ${differs.length ? 'WRONG' : 'ok   '} ${name} (${button}): ${was.height}px before hydration, ${now.height}px after${differs.length ? `, differs in ${differs.join(', ')}` : ''}`)
+        if (differs.length) wrong.push(name)
+        await shot(page, post(page, name).article, `${slug(name)}-hydrated`)
+      }
       const { article, text, more } = post(page, 'Forced below')
-      await more.waitFor()
-      assert.equal((await article.boundingBox()).height, before, 'the post changed height when the script took over')
-      await shot(page, article, 'hydrated')
+      assert.equal((await article.boundingBox()).height, unscripted, 'the post has another height with JavaScript off')
       await page.emulateMedia({ media: 'print' })
       const printed = await look(text)
       assert.equal(printed.seen.length, printed.total, 'print cuts the text')
       assert.equal(await more.count(), 0, 'print shows the button')
       await shot(page, article, 'print')
     })
+    assert.deepEqual(wrong, [], 'posts changed when React hydrated')
   },
 }
 
