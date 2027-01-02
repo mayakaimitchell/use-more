@@ -44,6 +44,8 @@ Run the unit tests as well. `npm test` fails on Node 24, so use this command:
 node --test "test/**/*.test.js"
 ```
 
+`npm run test:browser` launches, runs every feature as one test, and cleans up. Use `launch` and `drive` to work on one feature.
+
 ## Benchmark
 
 After a change to `measure()` or `plan()`, compare it with the commits that matter:

@@ -55,6 +55,7 @@
   "license": "MIT",
   "scripts": {
     "build:prepaint": "node scripts/build-prepaint.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node --test browser-tests/suite.mjs"
   }
 }
