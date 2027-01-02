@@ -144,9 +144,15 @@ Then render `more.script` after the button in each post, in the same parent:
 
 `MoreScript` is about 4 kB gzipped and holds the code that measures. Each `more.script` is one short line that runs it on the post above, as the page loads. The browser paints the post already cut, with your button in place. When React hydrates, nothing moves, and React finds the HTML that it rendered. A click on the button before then opens the post as soon as React is ready.
 
-- **Web fonts.** If a font is still loading, the post is cut for the fallback font. Once the font arrives, More measures again, once. The text can change at that moment, as any text does when its font changes.
-- **Long pages.** Each post is measured as the page loads. In Chrome on an 8-core Linux machine, 200 posts took about 0.3 seconds.
-- **A label that depends on `endsSentence`.** The server can't know where the cut falls, so the label can change when React hydrates. Keep one label if the button must not change width.
+- **Web fonts.** If a font is still loading, the post is cut for the fallback font. Once the font arrives, More measures the post again and moves the cut if it has to. The text can change at that moment, as any text does when its font changes.
+- **Long pages.** Each post is measured as the page loads. In Chrome on an 8-core Linux machine, 200 posts added about 0.16 seconds.
+
+#### Known gaps
+
+- **HTML that stalls in the middle of a post.** If the connection stalls after a post's text but before its `more.script`, the browser can paint the post before the script runs. It then shows what `label.css` alone gives, and jumps to the right cut when the script arrives.
+- **A label that depends on `endsSentence`.** The server can't know where the cut falls, so the label can change when React hydrates, and the button's width changes with it. If the new label fits on the line and the old one didn't, or the other way round, the button also moves. Keep one label to avoid this.
+- **Browsers.** Only Chrome is tested. Safari and Firefox are not.
+- **React 18.** It works with React 18.3.1. In development with `StrictMode`, React 18 attaches each post twice, so the button fades in again when React hydrates. Production builds don't do this.
 
 ### Content Security Policy
 
