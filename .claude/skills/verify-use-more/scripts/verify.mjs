@@ -37,7 +37,9 @@ function launch() {
   build('client.jsx', '--outfile=client.js')
   build('server.jsx', '--platform=node', '--outfile=server.cjs')
   sh(process.execPath, ['server.cjs'])
-  cpSync(join(app, 'node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2'), join(app, 'late.woff2'))
+  for (const [file, weight] of [['late.woff2', 400], ['later.woff2', 900]]) {
+    cpSync(join(app, `node_modules/@fontsource/inter/files/inter-latin-${weight}-normal.woff2`), join(app, file))
+  }
   console.log(run)
 }
 
@@ -442,17 +444,28 @@ const FEATURES = {
           if (what === (NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)) counts.set(root, (counts.get(root) ?? 0) + 1)
           return walk.call(this, root, what, ...rest)
         }
+        // a page that always has a next frame, as one with an animation does: the ResizeObserver then sees the new width
+        // before document.fonts.ready resolves
+        const frame = () => requestAnimationFrame(frame)
+        frame()
+        // loadingdone comes just before document.fonts.ready resolves
+        document.fonts.addEventListener('loadingdone', () => { window.beforeReady = measured() })
         window.measured = () => [...document.querySelectorAll('article p')].map(p => counts.get(p) ?? 0)
       })
       return open(page)
     }
-    const arrive = async (page, release) => {
-      const before = await page.evaluate(() => measured())
+    // what the ResizeObserver can see: the text's width, and once React has hydrated, the button's size too
+    const sizes = (page, hydrated) => page.evaluate(hydrated => [...document.querySelectorAll('article p')].map(p => {
+      const button = p.parentElement.querySelector('button')
+      return [p.offsetWidth, ...hydrated ? [button.offsetWidth, button.offsetHeight] : []].join()
+    }), hydrated)
+    const arrive = async (page, release, font, hydrated) => {
+      const before = await page.evaluate(() => measured()), was = await sizes(page, hydrated)
       release(font)
       await page.waitForFunction(() => document.fonts.status === 'loaded' && [...document.fonts].every(f => f.status === 'loaded'))
       await page.waitForTimeout(300)
-      const after = await page.evaluate(() => measured())
-      return after.map((n, i) => n - before[i])
+      const { ready, after } = await page.evaluate(() => ({ ready: beforeReady, after: measured() })), now = await sizes(page, hydrated)
+      return after.map((n, i) => ({ beforeReady: ready[i] - before[i], onReady: n - ready[i], resized: now[i] !== was[i] }))
     }
     let expected
     await withPage(run, { open: serve(run, { file, hold: [] }) }, async page => {
@@ -467,15 +480,50 @@ const FEATURES = {
         assert.equal(await page.evaluate(() => document.fonts.status), 'loading', 'the font is not late')
         assert.notDeepEqual(await geometry(page), expected, 'the font changes nothing, so this proves nothing')
         await photograph(page, join(run, 'evidence/late-font', `${when}-hydration-fallback-font.png`))
-        const checks = await arrive(page, release)
+        const checks = await arrive(page, release, font, when === 'after')
         assertSameGeometry(await geometry(page), expected, `the cut is wrong for a font that arrives ${when} hydration`)
-        assert.deepEqual([...new Set(checks)], [1], `posts were measured again ${checks} times`)
+        const resized = checks.filter(c => c.resized), same = checks.filter(c => !c.resized), times = (list, key) => list.map(c => c[key]).join()
+        assert.ok(resized.length, 'the font has to resize some posts')
+        assert.ok(when === 'after' || same.length, 'the font has to leave the size of some posts alone')
+        assert.ok(checks.every(c => c.onReady === 1), `posts were measured ${times(checks, 'onReady')} times on document.fonts.ready`)
+        assert.ok(same.every(c => c.beforeReady === 0), `posts of the same size were measured ${times(same, 'beforeReady')} times before document.fonts.ready too`)
+        assert.ok(resized.every(c => c.beforeReady <= 1), `posts that the font resized were measured ${times(resized, 'beforeReady')} times before document.fonts.ready`)
         await shot(page, article, `${when}-hydration-web-font`)
-        console.log(`  ok    font arrives ${when} hydration: ${checks.length} posts, each measured again exactly once`)
+        console.log(`  ok    font arrives ${when} hydration: ${checks.length} posts, each measured exactly once on document.fonts.ready, ${resized.length} of them resized by the font`)
         if (when === 'before') {
           await hydrate()
           assertSameGeometry(await geometry(page), expected, 'something moved when React hydrated')
         }
+      })
+    }
+  },
+
+  async 'two-fonts'(run, shot) {
+    const file = 'two-fonts.html', late = 'late.woff2', later = 'later.woff2'
+    const loaded = async (page, family) => {
+      await page.waitForFunction(name => [...document.fonts].some(f => f.family === name && f.status === 'loaded'), family)
+      await page.waitForTimeout(300)
+    }
+    let expected
+    await withPage(run, { viewport: NARROW, open: serve(run, { file, hold: [] }) }, async page => {
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForTimeout(300)
+      expected = await geometry(page)
+    })
+    for (const when of ['before', 'after']) {
+      await withPage(run, { open: serve(run, { file, hold: ['client.js', late, later] }) }, async (page, _, { release, hydrate }) => {
+        const { article } = post(page, 'Max chars')
+        if (when === 'after') await hydrate()
+        release(late)
+        await loaded(page, 'Late')
+        await page.setViewportSize(NARROW)
+        await painted(page)
+        assert.notDeepEqual(await geometry(page), expected, 'the second font changes nothing, so this proves nothing')
+        release(later)
+        await loaded(page, 'Later')
+        await shot(page, article, `${when}-hydration`)
+        assertSameGeometry(await geometry(page), expected, `the cut is wrong for a second font that arrives ${when} hydration`)
+        console.log(`  ok    a second font arrives ${when} hydration: every post is cut for it`)
       })
     }
   },

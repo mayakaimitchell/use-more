@@ -18,6 +18,8 @@ const html = async ({ page = 'main', nonce, moreNonce, head = '', client }) => {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><title>use-more verification</title><link rel="stylesheet" href="client.css">${head}${more}<div id="root" data-page="${page}">${body}</div><script${nonce ? ` nonce="${nonce}"` : ''} src="client.js"></script></html>`
 }
 const FONT = '<style>@font-face { font-family: Late; src: url(late.woff2); font-display: swap } body, button { font-family: Late, monospace !important }</style>'
+// the same page in another font on a narrow window
+const NARROW_FONT = '<style>@font-face { font-family: Later; src: url(later.woff2); font-display: swap } @media (max-width: 500px) { body, button { font-family: Later, monospace !important } }</style>'
 
 const files = {
   'index.html': {},
@@ -27,5 +29,6 @@ const files = {
   'csp.html': { nonce: NONCE, moreNonce: NONCE },
   'csp-no-option.html': { nonce: NONCE },
   'late-font.html': { head: FONT },
+  'two-fonts.html': { head: FONT + NARROW_FONT },
 }
 for (const [file, options] of Object.entries(files)) html(options).then(text => writeFileSync(file, text))
