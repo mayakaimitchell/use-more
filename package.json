@@ -54,6 +54,7 @@
   "homepage": "https://github.com/mayakaimitchell/use-more#readme",
   "license": "MIT",
   "scripts": {
+    "bench:feed": "node bench/feed/run.mjs",
     "build:prepaint": "node scripts/build-prepaint.mjs",
     "test": "node --test"
   }
