@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { gzipSync } from 'node:zlib'
+import { CATEGORIES, KIND_NAMES, analyse } from './trace.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const REPO = resolve(HERE, '../..')
@@ -16,10 +17,15 @@ const { values: args } = parseArgs({ options: {
   loads: { type: 'string', default: '11' },
   sizes: { type: 'string', default: '50,200,1000' },
   out: { type: 'string' },
+  traces: { type: 'string', default: '5' },
+  network: { type: 'string', default: '10mbps' },
   probes: { type: 'boolean', default: false },
 } })
 const LOADS = Number(args.loads), SIZES = args.sizes.split(',').map(Number)
-const CLICKS = 10, WHEEL_TICKS = 3, WHEEL_PX = 120, QUIET_MS = 500, LIBRARY_BATCH = 10
+const CLICKS = 10, WHEEL_TICKS = 3, WHEEL_PX = 120, QUIET_MS = 500, LIBRARY_BATCH = 10, TRACES = Number(args.traces), VIEWPORT = { width: 1280, height: 900 }
+const NETWORKS = { local: null, '10mbps': { offline: false, latency: 40, downloadThroughput: 10e6 / 8, uploadThroughput: 10e6 / 8 } }
+assert.ok(args.network in NETWORKS, `--network is one of ${Object.keys(NETWORKS)}`)
+const NETWORK = NETWORKS[args.network]
 const OUT = resolve(args.out ?? mkdtempSync(join(tmpdir(), 'feed-benchmark-')))
 mkdirSync(OUT, { recursive: true })
 
@@ -68,17 +74,23 @@ const visibleTrigger = () => {
 }
 const nextFrame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)))
 
+async function throttle(page, network) {
+  if (network) await (await page.context().newCDPSession(page)).send('Network.emulateNetworkConditions', network)
+}
+const hydrated = page => page.waitForFunction(() => performance.getEntriesByName('hydrated').length, null, { polling: 100, timeout: 60000 })
+
 async function load(browser, url, { count, prepaint, batch = LIBRARY_BATCH }) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const context = await browser.newContext({ viewport: VIEWPORT })
   try {
     const page = await context.newPage(), errors = []
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', m => { if (['error', 'warning'].includes(m.type())) errors.push(m.text()) })
     page.on('response', r => { if (r.status() !== 200) errors.push(`${r.status()} ${r.url()}`) })
     page.on('requestfailed', r => errors.push(`failed ${r.url()}`))
+    await throttle(page, NETWORK)
     await page.addInitScript(observe)
     await page.goto(url, { waitUntil: 'load' })
-    await page.waitForFunction(() => performance.getEntriesByName('hydrated').length, null, { polling: 100, timeout: 60000 })
+    await hydrated(page)
     await page.waitForTimeout(QUIET_MS)
     const loaded = await page.evaluate(() => {
       const nav = performance.getEntriesByType('navigation')[0], paint = Object.fromEntries(performance.getEntriesByType('paint').map(e => [e.name, e.startTime]))
@@ -130,40 +142,20 @@ async function load(browser, url, { count, prepaint, batch = LIBRARY_BATCH }) {
   }
 }
 
-const KINDS = { Layout: 'layout', UpdateLayoutTree: 'style', ParseHTML: 'parse', EvaluateScript: 'script', FunctionCall: 'script', 'v8.run': 'script', RunMicrotasks: 'script', Paint: 'paint', PrePaint: 'paint', Layerize: 'paint', Commit: 'paint', FireAnimationFrame: 'script', MinorGC: 'gc', MajorGC: 'gc' }
-async function profile(browser, url) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
-  const page = await context.newPage()
-  await browser.startTracing(page, { categories: ['devtools.timeline', 'blink.user_timing', 'loading', 'v8'] })
-  await page.goto(url, { waitUntil: 'load' })
-  await page.waitForFunction(() => performance.getEntriesByName('hydrated').length, null, { polling: 100, timeout: 60000 })
-  await page.waitForTimeout(300)
-  const trace = await browser.stopTracing()
-  await context.close()
-  const { traceEvents } = JSON.parse(trace), { pid, tid, ts: hydrated } = traceEvents.find(e => e.name === 'hydrated')
-  const at = name => {
-    const found = traceEvents.filter(e => e.name === name && e.pid === pid && e.ts <= hydrated + 1e6).at(-1)
-    assert.ok(found, `no ${name} in the trace`)
-    return found.ts
+async function profile(browser, url, network) {
+  const context = await browser.newContext({ viewport: VIEWPORT })
+  try {
+    const page = await context.newPage()
+    await throttle(page, network)
+    await browser.startTracing(page, { categories: CATEGORIES })
+    await page.goto(url, { waitUntil: 'load' })
+    await hydrated(page)
+    await page.waitForTimeout(QUIET_MS)
+    const trace = await browser.stopTracing()
+    return { trace, summary: analyse(trace) }
+  } finally {
+    await context.close()
   }
-  const start = at('responseEnd') - 1e6, interactive = at('domInteractive'), firstPaint = at('firstPaint')
-  const windows = { 'before first paint': [start, firstPaint], 'before domInteractive': [start, interactive], 'domInteractive to hydrated': [interactive, hydrated] }
-  const main = traceEvents.filter(e => e.ph === 'X' && e.pid === pid && e.tid === tid && KINDS[e.name]).sort((a, b) => a.ts - b.ts || b.dur - a.dur)
-  const phases = Object.fromEntries(Object.entries(windows).map(([name, [from, to]]) => {
-    const kinds = {}, stack = []
-    for (const e of main) {
-      const ts = Math.max(e.ts, from), stop = Math.min(e.ts + e.dur, to), ms = (stop - ts) / 1000
-      if (ms < 0) continue
-      while (stack.length && stack.at(-1).stop <= ts) stack.pop()
-      const cell = kinds[KINDS[e.name]] ??= { ms: 0, count: 0 }
-      cell.ms += ms
-      cell.count++
-      if (stack.length) stack.at(-1).cell.ms -= ms
-      stack.push({ stop, cell })
-    }
-    return [name, kinds]
-  }))
-  return { phases, trace }
 }
 
 const median = list => { const s = [...list].sort((a, b) => a - b), mid = s.length >> 1; return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2 }
@@ -186,9 +178,16 @@ const EXTRA = [['blockingFromStart', 'Blocking time from navigation start'], ['h
 const dir = build()
 const { render } = createRequire(join(dir, 'x.js'))('./server.cjs')
 const pages = new Map()
+const withoutScripts = (html, count) => {
+  const scripts = html.match(/<script>.*?<\/script>/gs)
+  assert.equal(scripts.length, count + 1, 'one MoreScript and one script per post')
+  return scripts.reduce((rest, script) => rest.replace(script, () => ''), html)
+}
+for (const count of SIZES) assert.equal(withoutScripts(render({ count, prepaint: true }), count), render({ count, prepaint: false }), 'the pages differ by more than the scripts')
 for (const count of SIZES) for (const [name, { prepaint, batch, edit = html => html }] of Object.entries(variants)) {
   const html = edit(render({ count, prepaint }))
-  pages.set(`/${count}/${encodeURIComponent(name)}`, { count, name, prepaint, batch, bytes: html.length, body: gzipSync(html), samples: [] })
+  pages.set(`/${count}/${encodeURIComponent(name)}`, { count, name, prepaint, batch, bytes: html.length, html, body: gzipSync(html), samples: [], traces: [] })
+  writeFileSync(join(OUT, `page-${count}-${name.replace(/\W+/g, '-')}.html`), html)
 }
 const asset = (file, type) => ({ type, body: gzipSync(readFileSync(join(dir, file))) })
 const assets = { '/client.js': asset('client.js', 'text/javascript'), '/client.css': asset('client.css', 'text/css') }
@@ -217,10 +216,12 @@ try {
     const group = [...pages.values()].filter(p => p.count === count && p.name in SIDES)
     for (const key of ['height', 'triggers']) assert.equal(new Set(group.flatMap(p => p.samples.map(s => s[key]))).size, 1, `${count} posts: the pages end up different (${key})`)
   }
-  for (const [path, p] of pages) {
-    const { phases, trace } = await profile(browser, origin + path)
-    p.profile = phases
-    writeFileSync(join(OUT, `trace-${p.count}-${p.name.replace(/\W+/g, '-')}.json.gz`), gzipSync(trace))
+  for (let i = 0; i < TRACES; i++) {
+    for (const [path, p] of i % 2 ? [...pages].reverse() : pages) {
+      const { trace, summary } = await profile(browser, origin + path, NETWORK)
+      p.traces.push(summary)
+      writeFileSync(join(OUT, `trace-${p.count}-${p.name.replace(/\W+/g, '-')}-${i + 1}.json.gz`), gzipSync(trace))
+    }
   }
 } finally {
   await browser.close()
@@ -232,7 +233,7 @@ const git = (...argv) => execFileSync('git', argv, { cwd: REPO, encoding: 'utf8'
 const lines = []
 const say = (...text) => lines.push(...text)
 say(`Chrome ${browser.version()}, Node ${process.version}, Linux ${release()}, ${cpus()[0].model}, ${cpus().length} cores. Load average ${loadBefore[0].toFixed(2)} before, ${loadavg()[0].toFixed(2)} after.`)
-say(`Commit ${git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain') ? ' with uncommitted changes' : ''}. ${LOADS} loads per cell, ${CLICKS} clicks per load, sides interleaved. Milliseconds, median (range). p: rank-sum test.`, '')
+say(`Commit ${git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain') ? ' with uncommitted changes' : ''}. Network: ${args.network === 'local' ? 'localhost, not slowed' : '10 Mbit/s, 40 ms latency'}. ${LOADS} loads per cell, ${CLICKS} clicks per load, sides interleaved. Milliseconds, median (range). p: rank-sum test.`, '')
 const table = metrics => {
   say('| Posts | Metric | Without scripts | With scripts | p |', '| --- | --- | --- | --- | --- |')
   for (const count of SIZES) {
@@ -248,14 +249,26 @@ table(METRICS)
 table(EXTRA)
 say('Checks', '', '| Posts | Page | HTML kB (gzip) | Loads | Errors | Posts cut before hydration | Posts with a button | Clicks that opened a post | Interactions recorded | CLS |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
 for (const p of pages.values()) say(`| ${p.count} | ${p.name} | ${Math.round(p.bytes / 1000)} (${Math.round(p.body.length / 1000)}) | ${p.samples.length} | 0 | ${show(p.samples.map(s => s.cutAtInteractive))} | ${p.samples[0].triggers} | ${p.samples.reduce((n, s) => n + s.opened, 0)} of ${p.samples.length * CLICKS} | ${p.samples.reduce((n, s) => n + s.recorded, 0)} of ${p.samples.reduce((n, s) => n + s.interactions, 0)} | ${show(p.samples.map(s => s.cls), 3)} |`)
-say('', 'Where the main thread went, one traced load each, not part of the results: self time in ms (number of events). The first two phases overlap, so do not add them', '', '| Posts | Page | Phase | Layout | Style | Script | HTML parsing | Paint | GC |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
-for (const p of pages.values()) for (const [phase, kinds] of Object.entries(p.profile)) say(`| ${p.count} | ${p.name} | ${phase} | ${['layout', 'style', 'script', 'parse', 'paint', 'gc'].map(k => (kinds[k] ? `${kinds[k].ms.toFixed(0)} (${kinds[k].count})` : '0')).join(' | ')} |`)
+if (TRACES) {
+  const row = (p, label, cells) => say(`| ${p.count} | ${p.name} | ${label}${cells.join(' | ')} |`)
+  const over = (p, pick, digits) => show(p.traces.map(pick), digits)
+  const kinds = (p, pick) => KIND_NAMES.map(k => `${median(p.traces.map(t => pick(t)[k].ms)).toFixed(0)} (${median(p.traces.map(t => pick(t)[k].count))})`)
+  say('', `Traces, ${TRACES} per page, separate from the loads above. Tracing slows the work down. ms from navigation start, median (range).`, '')
+  say('| Posts | Page | HTML received | First large layout ends | First paint | client.js runs | domInteractive | Hydration task starts | Layout objects at first paint |', `|${' --- |'.repeat(9)}`)
+  for (const p of pages.values()) row(p, '', [t => t.responseEnd, t => t.firstLayout?.[1] ?? 0, t => t.firstPaint, t => t.clientScript[0], t => t.domInteractive, t => t.hydrationStart, t => t.firstFrameObjects].map(pick => over(p, pick)))
+  say('', 'Main thread before first paint: self time in ms (number of events), medians', '', `| Posts | Page | ${KIND_NAMES.join(' | ')} |`, `|${' --- |'.repeat(2 + KIND_NAMES.length)}`)
+  for (const p of pages.values()) row(p, '', kinds(p, t => t.beforeFirstPaint))
+  say('', 'Main thread by phase: busy and blocking are sums over tasks, the rest as above', '', `| Posts | Page | Phase | Busy | Blocking | Longest task | ${KIND_NAMES.join(' | ')} |`, `|${' --- |'.repeat(6 + KIND_NAMES.length)}`)
+  for (const p of pages.values()) for (const phase of ['parsing', 'hydrating', 'after']) row(p, `${phase} | `, [over(p, t => t.phases[phase].busy), over(p, t => t.phases[phase].blocking), over(p, t => t.phases[phase].longest), ...kinds(p, t => t.phases[phase].kinds)])
+  say('', 'Tasks over 50 ms, first trace of each page', '', `| Posts | Page | Starts | Lasts | ${KIND_NAMES.join(' | ')} |`, `|${' --- |'.repeat(4 + KIND_NAMES.length)}`)
+  for (const p of pages.values()) for (const t of p.traces[0].longTasks) row(p, '', [t.from.toFixed(0), t.ms.toFixed(0), ...KIND_NAMES.map(k => `${t.kinds[k].ms.toFixed(0)} (${t.kinds[k].count})`)])
+}
 if (args.probes) {
   say('', 'Probes', '', `| Posts | Page | ${METRICS.map(([, l]) => l).join(' | ')} |`, `| --- | --- |${' --- |'.repeat(METRICS.length)}`)
   for (const p of pages.values()) say(`| ${p.count} | ${p.name} | ${METRICS.map(([k]) => show(p.samples.map(s => s[k]))).join(' | ')} |`)
 }
 const report = lines.join('\n') + '\n'
 writeFileSync(join(OUT, 'results.md'), report)
-writeFileSync(join(OUT, 'results.json'), JSON.stringify([...pages.values()].map(({ body, ...p }) => p), null, 1))
+writeFileSync(join(OUT, 'results.json'), JSON.stringify([...pages.values()].map(({ body, html, ...p }) => p), null, 1))
 console.log(report)
 console.log(`results: ${OUT}`)
