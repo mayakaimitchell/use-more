@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, Ref, RefObject } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactElement, Ref, RefObject } from 'react'
 
 export interface UseMoreOptions {
   /** Lines shown while closed. Default 3. */
@@ -13,6 +13,8 @@ export interface UseMoreOptions {
   /** Fade the new lines in when your CSS doesn't animate the opening. Default true. */
   fade?: boolean
   onToggle?: (open: boolean) => void
+  /** This response's nonce, for `script`, if your Content-Security-Policy has one in `script-src`. */
+  nonce?: string
 }
 
 type TriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }
@@ -33,6 +35,9 @@ export interface UseMore {
   expand(): void
   collapse(): void
   toggle(): void
+  /** Render after the buttons, in the same parent, with `MoreScript` from `use-more/server` in the `<head>`: server-rendered HTML then
+   *  paints with the text already cut and the trigger in place. `null` in a client render. */
+  script: ReactElement | null
 }
 
 export function useMore(ref: RefObject<HTMLElement | null>, options?: UseMoreOptions): UseMore

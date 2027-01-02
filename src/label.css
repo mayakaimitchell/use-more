@@ -1,7 +1,7 @@
 /*
   use-more label: first paint. Before the script has measured (server-rendered HTML, or the frame before
   hydration), the text shows `--more-lines` lines and the trigger's row is kept, unseen, beneath it. Nothing
-  flashes open on load and the page doesn't jump when the script takes over. Once attached, the text gets
+  flashes open on load. Where MoreScript runs (server.js), its cut replaces this one. Once attached, the text gets
   data-more-ready and the engine does the sizing.
 
   Mark up: <p data-more-lines style="--more-lines: 3">…</p> <button data-more-trigger>See more</button>

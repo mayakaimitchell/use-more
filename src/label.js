@@ -26,7 +26,7 @@
   measure(el) reads; plan() (label-core.js) decides; apply writes styles. Nothing here edits the text.
 */
 import { plan, planCollapse } from './label-core.js'
-import { SR_ONLY, FOCUSABLE, rangeAbove } from './dom.js'
+import { SR_ONLY, FOCUSABLE, rangeAbove, loadedFonts, sameFonts } from './dom.js'
 
 export { plan, planCollapse, SENTENCE_END } from './label-core.js'
 
@@ -51,7 +51,7 @@ export const LABEL_CSS = `[data-more-lines]:not([data-more-ready]) {
   [data-more-trigger], [data-more-collapse] { display: none !important; }
 }`
 
-const scaleOf = el => { const w = el.offsetWidth; return w ? el.getBoundingClientRect().width / w || 1 : 1 }
+export const scaleOf = el => { const w = el.offsetWidth; return w ? el.getBoundingClientRect().width / w || 1 : 1 }
 const MEDIA = /^(img|svg|video|canvas|picture|iframe)$/i
 const FADE_IN = 200, TRIGGER_BACK = 160, EASE = 'cubic-bezier(0.23, 1, 0.32, 1)'
 
@@ -99,6 +99,21 @@ function baselineIn(b, k) {
     return (rect.bottom - d * k - b.getBoundingClientRect().top) / k
   }
   return null
+}
+
+/* a button as plan() wants it. The height exact, not offsetHeight's whole px: a 23.5px row reserved as 24 left the text
+   0.5px short of it once open, so everything below moved half a pixel (and re-rendered) on every open and close */
+export const sizeOf = (b, k, lh) => (b
+  ? { width: b.offsetWidth, height: b.getBoundingClientRect().height / k, baseline: baselineIn(b, k) }
+  : { width: 0, height: lh, baseline: null })
+
+/* nothing in the parent's flow comes after el (our own buttons and screen-reader copy are absolute) */
+export function endsParent(el) {
+  for (let n = el.nextElementSibling; n; n = n.nextElementSibling) {
+    const cs = getComputedStyle(n)
+    if (cs.display !== 'none' && cs.position !== 'absolute' && cs.position !== 'fixed') return false
+  }
+  return true
 }
 
 function wordEndOnLine(range, node, start, end, line) {
@@ -285,16 +300,19 @@ function held(cs, props) {
   return [...p.map((x, i) => `${x} ${d[i % d.length]} ${f[i % f.length]} ${w[i % w.length]}`), ...props.map(x => `${x} 0s`)].join(', ')
 }
 
+/* what prepaint.js recorded before its animations changed the computed styles: undefined in a client render */
+const prepaint = (kind, node) => globalThis.__useMore?.[kind].get(node)
+
 /* posts that share a parent share its bookkeeping: its position, and the bottom padding that only the post
    that ends the parent uses for its trigger's row (a post with more after it uses its own margin instead) */
 const roots = new WeakMap()
 function claimRoot(root) {
   let r = roots.get(root)
   if (!r) {
-    const cs = getComputedStyle(root)
+    const cs = getComputedStyle(root), pre = prepaint('roots', root)
     r = { n: 0, posts: new Set(), owner: null, held: false, marked: !('moreRoot' in root.dataset),
-      position: root.style.position, padding: root.style.paddingBottom, transition: root.style.transition, basePad: px(cs.paddingBottom) }
-    if (cs.position === 'static') root.style.position = 'relative'
+      position: root.style.position, padding: root.style.paddingBottom, transition: root.style.transition, basePad: pre?.basePad ?? px(cs.paddingBottom) }
+    if (pre?.isStatic ?? cs.position === 'static') root.style.position = 'relative'
     if (r.marked) root.dataset.moreRoot = ''
     root.style.setProperty('--more-base-pad', `${r.basePad}px`)
     roots.set(root, r)
@@ -318,6 +336,7 @@ export function attachLabel(el, firstTrigger, options = {}) {
   let opts = { lines: 3, grace: 1, placement: 'auto', fade: true, ...options }
   let trigger = null, less = null
   const root = el.parentElement
+  let pre = prepaint('posts', el)   // until the first write(), which takes over from its animations
   const me = { el }
   const R = claimRoot(root)
   R.posts.add(me)
@@ -328,7 +347,7 @@ export function attachLabel(el, firstTrigger, options = {}) {
   let current = null, back = null, inset = 0, fading = null, frame = 0, turn = 0, dead = false, atEnd = true, lastClick = null
 
   const saved = { el: Object.fromEntries(EL_STYLE.map(k => [k, el.style[k]])), id: el.id, hidden: el.getAttribute('aria-hidden'), tab: el.getAttribute('tabindex') }
-  const baseMargin = px(getComputedStyle(el).marginBottom)
+  const baseMargin = pre?.margin ?? px(getComputedStyle(el).marginBottom)
   if (!el.id) el.id = `more-label-${++uid}`
   const markedEl = !('moreLabel' in el.dataset)
   if (markedEl) el.dataset.moreLabel = ''   // for the print rules in label.css
@@ -511,14 +530,6 @@ export function attachLabel(el, firstTrigger, options = {}) {
       if (el.style.marginBottom !== mb) { el.style.marginBottom = mb; nudge() }
     }
   }
-  const endsRoot = () => {
-    for (let n = el.nextElementSibling; n; n = n.nextElementSibling) {
-      if (n === srCopy) continue
-      const cs = getComputedStyle(n)
-      if (cs.display !== 'none' && cs.position !== 'absolute' && cs.position !== 'fixed') return false
-    }
-    return true
-  }
 
   /* the buttons: taken on (styled, labelled, watched) when they arrive, handed back as they were when they go.
      A trigger's natural (one-line) width is kept while it's wrapped, so a label too wide for the column wraps
@@ -527,10 +538,11 @@ export function attachLabel(el, firstTrigger, options = {}) {
   const keep = b => ({ style: Object.fromEntries(TRIGGER_STYLE.map(k => [k, b.style[k]])), inert: b.inert, expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls') })
   function adopt(b, collapser) {
     const mark = collapser ? 'moreCollapse' : 'moreTrigger'
-    const info = { kept: keep(b), nat: 0, wrapped: false, mark: !(mark in b.dataset) ? mark : null, onClick: collapser ? onLess : onTrigger }
+    const early = pre?.trigger === b ? pre : null, shown = early?.shown   // on screen already: no fade in
+    const info = { kept: keep(b), nat: early?.nat ?? 0, wrapped: early?.wrapped ?? false, mark: !(mark in b.dataset) ? mark : null, onClick: collapser ? onLess : onTrigger }
     btns.set(b, info)
     if (info.mark) b.dataset[mark] = ''
-    Object.assign(b.style, { position: 'absolute', margin: '0', whiteSpace: 'nowrap', visibility: 'hidden', opacity: '0' })
+    Object.assign(b.style, { position: 'absolute', margin: '0', whiteSpace: info.wrapped ? 'normal' : 'nowrap', visibility: shown ? 'visible' : 'hidden', opacity: shown ? '1' : '0' })
     b.inert = true
     b.setAttribute('aria-controls', el.id)
     b.setAttribute('aria-expanded', collapser ? 'true' : String(state.open))
@@ -553,12 +565,10 @@ export function attachLabel(el, firstTrigger, options = {}) {
     if (info.mark) delete b.dataset[info.mark]
   }
   const size = (b, k, lh) => {
-    if (!b) return { width: 0, height: lh, baseline: null }
-    const f = btns.get(b)
-    if (!f.wrapped) f.nat = b.offsetWidth
-    // the height exact, not offsetHeight's whole px: a 23.5px row reserved as 24 left the text 0.5px short of it once open,
-    // so everything below moved half a pixel (and re-rendered) on every open and close
-    return { width: f.nat, height: b.getBoundingClientRect().height / k, baseline: baselineIn(b, k) }
+    const s = sizeOf(b, k, lh), f = btns.get(b)
+    if (!f) return s
+    if (!f.wrapped) f.nat = s.width
+    return { ...s, width: f.nat }
   }
   const fit = (b, col) => {
     if (!b) return
@@ -585,7 +595,9 @@ export function attachLabel(el, firstTrigger, options = {}) {
     const p = plan(m, { ...opts, trigger: size(trigger, k, m.lh), prev: current?.placement })
     const b = p && less ? planCollapse(m, { trigger: size(less, k, m.lh), prev: back?.placement, placement: opts.placement }) : null
     const col = m.contentRight - m.contentLeft
-    return { p, b, col, end: endsRoot(), off: { x: el.offsetLeft, y: el.offsetTop }, frag: p && !state.open ? copyOf(p) : null }
+    fonts = loadedFonts()
+    last = sig()   // what this layout is for, so a font that resized the button too isn't laid out twice
+    return { p, b, col, end: endsParent(el), off: { x: el.offsetLeft, y: el.offsetTop }, frag: p && !state.open ? copyOf(p) : null }
   }
 
   function write(r) {
@@ -625,7 +637,14 @@ export function attachLabel(el, firstTrigger, options = {}) {
     emit()
   }
 
-  const job = { read, write }
+  const job = { read, write(r) {
+    write(r)
+    if (!r || dead || !pre) return
+    const early = pre
+    pre = null
+    early.release()
+    if (early.clicked) expand()   // the button was there to click before this script was
+  } }
   const layout = () => { if (!dead) schedule(job) }
   me.layout = layout
 
@@ -731,7 +750,9 @@ export function attachLabel(el, firstTrigger, options = {}) {
   watch(el, onResize)
   const mo = new MutationObserver(() => layout())
   mo.observe(el, { childList: true, subtree: true, characterData: true })
-  const onFonts = () => layout()
+  // once per font, though both of these fire for it, and a font that changes the width is already seen by onResize
+  let fonts
+  const onFonts = () => { if (!sameFonts(loadedFonts(), fonts)) layout() }
   document.fonts?.addEventListener('loadingdone', onFonts)
   document.fonts?.ready.then(onFonts)   // a no-op once destroyed
 
