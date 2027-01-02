@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { createContext, lazy, StrictMode, Suspense, useContext, useRef } from 'react'
 import { useMore } from 'use-more'
 import 'use-more/label.css'
 import { LINE_BREAKS, SHOWN } from './line-breaks.mjs'
@@ -12,9 +12,15 @@ const WIDE = 'This first line has thirty-eight chars.\nThis other line has thirt
 
 const count = text => [...new Intl.Segmenter().segment(text)].length
 
+const Nonce = createContext(undefined)
+
+function usePost(options) {
+  const ref = useRef(null), nonce = useContext(Nonce)
+  return [ref, useMore(ref, { ...options, nonce })]
+}
+
 function Post({ name, text, less, ellipsis, lang, width, ...options }) {
-  const ref = useRef(null)
-  const more = useMore(ref, options)
+  const [ref, more] = usePost(options)
   return (
     <article aria-label={name}>
       <h2>{name}</h2>
@@ -22,9 +28,52 @@ function Post({ name, text, less, ellipsis, lang, width, ...options }) {
         <p ref={ref} {...more.getTextProps({ lang, style: { width } })}>{text}</p>
         <button {...more.getTriggerProps()}>{ellipsis && !more.endsSentence && '… '}Show more</button>
         {less && <button {...more.getCollapseTriggerProps()}>Show less</button>}
+        {more.script}
       </div>
     </article>
   )
+}
+
+function Part({ name, text, className, label = 'Show more', after, ...options }) {
+  const [ref, more] = usePost(options)
+  return (
+    <>
+      <p ref={ref} aria-label={name} {...more.getTextProps({ className })}>{text}</p>
+      <button {...more.getTriggerProps({ className })}>{label}</button>
+      {more.script}
+      {after}
+    </>
+  )
+}
+
+/* what the main page doesn't have: other parents, other CSS, and StrictMode, which attaches every post twice */
+function Edges() {
+  return (
+    <StrictMode>
+      <main>
+        <h1>use-more edges</h1>
+        <article aria-label="Footer after"><div><Part text={FIVE} lines={2} placement="below" after={<footer>A footer.</footer>} /></div></article>
+        <article aria-label="Shared parent"><div className="padded"><Part text={FIVE} lines={2} placement="below" /><Part text={WIDE} lines={2} /></div></article>
+        <article aria-label="Animated"><div className="animated"><Part className="animated" text={PROSE} lines={6} maxChars={100} placement="below" /></div></article>
+        <article aria-label="Padded text"><div><Part className="padded" text={FIVE} lines={2} placement="below" /></div></article>
+        <article aria-label="Padded border box"><div><Part className="padded border-box" text={FIVE} lines={2} placement="below" /></div></article>
+        <article aria-label="Wide button"><div className="narrow"><Part text={FIVE} lines={2} label="Show more of this very long post" /></div></article>
+        <article aria-label="No line limit"><div><Part text={PROSE} lines={Infinity} maxChars={200} /></div></article>
+        <p>After the posts.</p>
+      </main>
+    </StrictMode>
+  )
+}
+
+/* the server sends the fallback first, and the posts later, hidden until React's script puts them in place. The div
+   matters: without one React holds the fallback back, in case the posts bring an <html> */
+const Late = lazy(() => new Promise(done => setTimeout(done, 300, { default: App })))
+const Streamed = () => <div><Suspense fallback={<p>Loading.</p>}><Late /></Suspense></div>
+
+const PAGES = { main: App, edges: Edges, streamed: Streamed }
+export const Page = ({ name, nonce }) => {
+  const Body = PAGES[name]
+  return <Nonce value={nonce}><Body /></Nonce>
 }
 
 export function App() {

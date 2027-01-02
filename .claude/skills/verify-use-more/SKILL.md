@@ -17,7 +17,7 @@ You need Node, npm with registry access, and Google Chrome. Run every command fr
 
 The last line of stdout is the run directory, such as `/tmp/verify-use-more-Ab12Cd`. Pass it to every other command as `<run>`. The page is ready when `doctor` passes.
 
-Launch again after every change to `src/` or to this skill's `app/`. The page opens from `file://`, so no server or port is involved. Each launch has its own directory and each drive has its own browser, so runs can go side by side.
+Launch again after every change to `src/` or to this skill's `app/`. If you changed `src/`, run `npm run build:prepaint` first, because `src/prepaint-code.js` is built from it. Pages open from `file://` or are answered inside the browser, so no server or port is involved. Each launch has its own directory and each drive has its own browser, so runs can go side by side.
 
 ## Doctor
 
@@ -36,7 +36,7 @@ Doctor prints `ok` when the installed package matches the repo, Chrome starts, a
 
 Without a feature name, `drive` runs every feature in [the feature map](features/README.md). It prints `PASS` or `FAIL` for each one and exits 1 on any failure.
 
-To cover new behavior, add a `<Post>` to `app/app.jsx`, a check to `FEATURES` in `scripts/verify.mjs`, and a file in `features/`. Find elements by role and name: the post's `article` label, then the **Show more** or **Show less** button.
+The app has several pages, listed at the end of `app/server.jsx`. To cover new behavior, add a `<Post>` to `app/app.jsx`, a check to `FEATURES` in `scripts/verify.mjs`, and a file in `features/`. Find elements by role and name: the post's `article` label, then the **Show more** or **Show less** button.
 
 Run the unit tests as well. `npm test` fails on Node 24, so use this command:
 

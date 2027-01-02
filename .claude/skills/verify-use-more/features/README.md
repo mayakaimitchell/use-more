@@ -18,8 +18,12 @@ Read this index, then use the matching feature file. Each file name is also the 
 - [Limits](./limits.md) covers `maxChars`, `grace`, and text too short to cut.
 - [Line breaks](./line-breaks.md) covers `maxChars` in text that wraps inside an unbroken run: CJK, hyphens, and emoji.
 - [Screen reader](./screen-reader.md) covers the text that a screen reader gets while a post is closed.
-- [First paint](./first-paint.md) covers the page before the script runs, the handover, and print.
+- [First paint](./first-paint.md) covers the page with JavaScript off, each post before and after React hydrates, and print.
+- [Hydration](./hydration.md) covers the whole page through hydration: positions, layout shifts, console warnings, streaming, and an early click.
+- [Client render](./client-render.md) covers a page that React renders in the browser.
+- [Late font](./late-font.md) covers a web font that arrives after the first paint.
+- [Strict CSP](./strict-csp.md) covers a policy that only runs scripts with a nonce.
 
 ## Not covered
 
-Report these as unverified: `fade` and custom animations, `onToggle`, `expand()`, `collapse()` and `toggle()`, buttons rendered conditionally, right-to-left text, `hyphens: auto`, scaled containers, posts sharing a parent, Safari, and Firefox.
+Report these as unverified: `fade` and custom animations, `onToggle`, `expand()`, `collapse()` and `toggle()`, buttons rendered conditionally, right-to-left text, `hyphens: auto`, scaled containers, opening posts that share a parent, React 18, Safari, and Firefox.
