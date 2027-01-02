@@ -54,6 +54,7 @@ useMore(ref, {
   placement: 'auto',  // 'auto' (inline when it fits, else below) or 'below'
   fade: true,         // fade the new lines in, if your own CSS doesn't animate the opening
   onToggle: open => {},
+  nonce: undefined,   // for `script`, under a strict Content-Security-Policy (see Server rendering)
 })
 ```
 
@@ -90,6 +91,8 @@ Each getter takes your own props, `ref` included, and merges them in.
 
 **Actions:** `expand()`, `collapse()` and `toggle()`.
 
+**For server rendering:** `script`, an element to render after the button. It is `null` in a client render. See [Server rendering](#server-rendering).
+
 ## A "less" button
 
 Collapsing is opt-in. With no collapse button, nothing is added once the text is open, as on X and Instagram. To offer one, as Facebook does with "See less", render it in the same parent:
@@ -110,9 +113,65 @@ Your own `onClick` on a button still runs, and calling `toggle()` from it doesn'
 
 ## First paint
 
-Import `use-more/label.css` once. Before the script has measured (server-rendered HTML, or the frame before hydration), it shows the text at `lines` lines and holds the button's row, so nothing flashes open and the page doesn't jump when the script takes over. If your text element uses `box-sizing: border-box` with vertical padding, set `--more-pad` to that padding.
+Import `use-more/label.css` once. In a client render, More cuts the text before the browser paints it, and there is nothing else to do.
 
 The CSS also prints the whole text, with no buttons.
+
+### Server rendering
+
+Server-rendered HTML shows before React runs, and CSS alone can't tell where a line ends or count characters. With `label.css` alone, the page shows `lines` lines and an empty row for the button. A post then gets shorter when React arrives if its button fits inline, if `maxChars` cuts it earlier, or if it was too short to cut.
+
+To paint the right cut from the start, add two things. First, render `MoreScript` once in the server's `<head>`, after your stylesheets:
+
+```jsx
+import { MoreScript } from 'use-more/server'
+
+<head>
+  <link rel="stylesheet" href="/app.css" />
+  <MoreScript />
+</head>
+```
+
+Then render `more.script` after the button in each post, in the same parent:
+
+```jsx
+<div>
+  <p ref={ref} {...more.getTextProps()}>{text}</p>
+  <button {...more.getTriggerProps()}>Show more</button>
+  {more.script}
+</div>
+```
+
+`MoreScript` is about 4 kB gzipped and holds the code that measures. Each `more.script` is one short line that runs it on the post above, as the page loads. The browser paints the post already cut, with your button in place. When React hydrates, nothing moves, and React finds the HTML that it rendered. A click on the button before then opens the post as soon as React is ready.
+
+- **Web fonts.** If a font is still loading, the post is cut for the fallback font. Once the font arrives, More measures again, once. The text can change at that moment, as any text does when its font changes.
+- **Long pages.** Each post is measured as the page loads. In Chrome on an 8-core Linux machine, 200 posts took about 0.3 seconds.
+- **A label that depends on `endsSentence`.** The server can't know where the cut falls, so the label can change when React hydrates. Keep one label if the button must not change width.
+
+### Content Security Policy
+
+If your policy allows scripts by nonce, pass the response's nonce in both places. Without it the browser blocks the scripts, and the page falls back to `label.css`.
+
+```jsx
+<MoreScript nonce={nonce} />
+
+const more = useMore(ref, { lines: 4, nonce })
+```
+
+The nonce is only needed on the server. `getTextProps()` also writes a `style` attribute, so a strict `style-src` needs `style-src-attr 'unsafe-inline'`.
+
+### With JavaScript disabled
+
+The page shows the first `lines` lines and an empty row where the button would be. There is no button, so **the rest of the text can't be opened**. To show the whole text to those readers, add this to the `<head>`, after your stylesheets:
+
+```html
+<noscript><style>
+  [data-more-lines] { max-height: none !important; overflow: visible !important; }
+  [data-more-trigger], [data-more-collapse] { display: none !important; }
+</style></noscript>
+```
+
+If your text element uses `box-sizing: border-box` with vertical padding, set `--more-pad` to that padding. `label.css` needs it whenever no script has run.
 
 ## Also handled
 
@@ -120,7 +179,7 @@ The CSS also prints the whole text, with no buttons.
 - **Reduced motion.** The fade is kept, since it involves no movement.
 - **Scaled containers.** Measurements account for CSS transforms such as `scale()`.
 - **Feeds.** One batched read/write pass and one shared `ResizeObserver` cover every post on the page.
-- **Server rendering.** The hook is safe to render on the server.
+- **Server rendering.** The hook is safe to render on the server, and `MoreScript` cuts the text before the first paint.
 
 ## Not handled
 
