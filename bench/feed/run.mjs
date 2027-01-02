@@ -82,7 +82,8 @@ const hydrated = page => page.waitForFunction(() => performance.getEntriesByName
 async function load(browser, url, { count, prepaint, batch = LIBRARY_BATCH }) {
   const context = await browser.newContext({ viewport: VIEWPORT })
   try {
-    const page = await context.newPage(), errors = []
+    const page = await context.newPage(), errors = [], finished = []
+    page.on('requestfinished', r => finished.push(r.url()))
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', m => { if (['error', 'warning'].includes(m.type())) errors.push(m.text()) })
     page.on('response', r => { if (r.status() !== 200) errors.push(`${r.status()} ${r.url()}`) })
@@ -90,7 +91,7 @@ async function load(browser, url, { count, prepaint, batch = LIBRARY_BATCH }) {
     await throttle(page, NETWORK)
     await page.addInitScript(observe)
     await page.goto(url, { waitUntil: 'load' })
-    await hydrated(page)
+    await hydrated(page).catch(cause => { throw new Error(`${url} did not hydrate. Errors: ${JSON.stringify(errors)}. Finished requests: ${JSON.stringify(finished)}`, { cause }) })
     await page.waitForTimeout(QUIET_MS)
     const loaded = await page.evaluate(() => {
       const nav = performance.getEntriesByType('navigation')[0], paint = Object.fromEntries(performance.getEntriesByType('paint').map(e => [e.name, e.startTime]))
