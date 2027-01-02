@@ -196,6 +196,17 @@ Kept out to stay small: images that load late inside the text, and the browser's
 
 React 18 or later.
 
+## Tests
+
+```sh
+npm test               # unit tests, in Node
+npm run test:browser   # browser tests, in real Chrome
+```
+
+**`npm test` does not run the browser tests.** They are a separate script, because they need Google Chrome and access to the npm registry. The script packs `use-more`, installs it in a small React app from a committed lockfile, and opens that app's pages in Chrome. It takes about 45 seconds. If Chrome or the registry is missing, the tests fail. They are never skipped.
+
+The app and the checks are in `.claude/skills/verify-use-more`, and `browser-tests/suite.mjs` runs every check there as one test. After a change to `src/`, run `npm run build:prepaint` first.
+
 ## License
 
 MIT
