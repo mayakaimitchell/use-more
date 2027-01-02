@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useMore } from 'use-more'
 import 'use-more/label.css'
 import { LINE_BREAKS, SHOWN } from './line-breaks.mjs'
+import { SCREEN_READER, SHOWN as READ_LINES } from './screen-reader.mjs'
 import './app.css'
 
 const PROSE = 'The ferry left the harbour a little after six, while the lamps along the pier were still lit. Nobody on deck said much. A dog slept against the warm side of the funnel, and the gulls kept pace with us as far as the breakwater. By the time the sun cleared the headland we could see the island, low and green, with one white house on its northern end. We tied up before eight and walked to the finish.'
@@ -47,6 +48,7 @@ export function App() {
           <Post key={`${name} under`} name={`${name}, limit one under`} {...props} maxChars={limit - 1} />,
         ]
       })}
+      {SCREEN_READER.map(({ name, lines }) => <Post key={name} name={name} text={lines.join('')} lines={READ_LINES} grace={0} lang="en" width="12ch" />)}
     </main>
   )
 }

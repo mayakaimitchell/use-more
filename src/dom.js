@@ -18,8 +18,9 @@ export function rangeAbove(el, y) {
       const m = (lo + hi) >> 1
       probe.setStart(n, m)
       probe.setEnd(n, m + 1)
-      const r = probe.getBoundingClientRect()
-      if (r.height > 0 && (r.top + r.bottom) / 2 > y) hi = m
+      // after a soft-hyphen break, Chrome also returns the hyphen's rect on the line above: the character's own is last
+      const r = [...probe.getClientRects()].filter(r => r.height > 0).pop()
+      if (r && (r.top + r.bottom) / 2 > y) hi = m
       else lo = m + 1
     }
     out.setEnd(n, lo)

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LINE_BREAKS, SHOWN } from '../app/line-breaks.mjs'
+import { SCREEN_READER, SHOWN as READ_LINES } from '../app/screen-reader.mjs'
 
 const SKILL = fileURLToPath(new URL('..', import.meta.url))
 const REPO = resolve(SKILL, '../../..')
@@ -222,6 +223,25 @@ const FEATURES = {
         }
       }
       assert.deepEqual(wrong, [], 'the cut is on the wrong line')
+    })
+  },
+
+  async 'screen-reader'(run, shot) {
+    await withPage(run, {}, async page => {
+      const wrong = []
+      for (const { name, lines, read } of SCREEN_READER) {
+        const { article, text, more } = post(page, name)
+        await more.waitFor()
+        const actual = await linesOf(text)
+        assert.deepEqual(actual.map(l => l.text), lines, `${name} wraps differently in this browser`)
+        assert.equal(actual.filter(l => l.seen).length, READ_LINES, `${name} shows the wrong number of lines`)
+        const heard = (await article.ariaSnapshot()).match(/^ *- text: (.*)$/m)?.[1]
+        const ok = heard === read
+        console.log(`  ${ok ? 'ok   ' : 'WRONG'} ${name}: expected "${read}", got "${heard}"`)
+        if (!ok) wrong.push(name)
+        await shot(page, article, name.toLowerCase().replaceAll(' ', '-'))
+      }
+      assert.deepEqual(wrong, [], 'a screen reader does not read the lines that show')
     })
   },
 
