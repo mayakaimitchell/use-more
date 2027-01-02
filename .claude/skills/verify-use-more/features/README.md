@@ -22,6 +22,7 @@ Read this index, then use the matching feature file. Each file name is also the 
 - [Hydration](./hydration.md) covers the whole page through hydration: positions, layout shifts, console warnings, streaming, and an early click.
 - [Client render](./client-render.md) covers a page that React renders in the browser.
 - [Late font](./late-font.md) covers a web font that arrives after the first paint.
+- [Two fonts](./two-fonts.md) covers a second web font that arrives after the first.
 - [Strict CSP](./strict-csp.md) covers a policy that only runs scripts with a nonce.
 
 ## Not covered

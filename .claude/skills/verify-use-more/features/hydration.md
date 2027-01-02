@@ -5,6 +5,7 @@ Nothing on the page moves when React hydrates, and the console stays clean.
 ## Sub-features
 
 - `hydration-still` keeps every visible element in place, with no layout shift and no animation.
+- `hydration-long-page` cuts posts past the tenth, which are cut in batches, before they show.
 - `hydration-clean` logs no warning or error in React's development build.
 - `hydration-streamed` cuts posts that React streams in before they show.
 - `hydration-resized` cuts again when the window changes width before React arrives.

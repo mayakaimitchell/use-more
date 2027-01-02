@@ -15,6 +15,7 @@ const SKILL = fileURLToPath(new URL('..', import.meta.url))
 const REPO = resolve(SKILL, '../../..')
 const WIDE = { width: 800, height: 900 }
 const NARROW = { width: 440, height: 900 }
+const TALL = { width: 800, height: 4000 }
 const LINE = 24
 const SITE = 'https://verify.test/'
 const POLICY = `script-src 'nonce-${NONCE}'; object-src 'none'; base-uri 'none'`
@@ -91,13 +92,15 @@ const photograph = async (page, path) => {
   writeFileSync(path, data, 'base64')
 }
 
+// this post's app picks its label from more.endsSentence, which only React can do: its button may change width
+const RELABELLED = 'CJK sentence, limit at a line end'
+
 // where everything a reader sees is, to compare two moments of one page
 const geometry = page => page.evaluate(relabelled => [...document.querySelectorAll('h1, h2, p, button, article, footer')].map(e => {
   const { x, y, width, height } = e.getBoundingClientRect(), shown = getComputedStyle(e).visibility === 'visible'
-  // this post's app picks its label from more.endsSentence, which only React can do: its button may change width
   const size = e.tagName === 'BUTTON' && e.closest('article')?.getAttribute('aria-label') === relabelled ? height : `${width} by ${height}`
   return shown && `${e.closest('[aria-label]')?.getAttribute('aria-label') ?? ''} ${e.tagName} at ${x},${y + scrollY}, ${size}`
-}).filter(Boolean), 'CJK sentence, limit at a line end')
+}).filter(Boolean), RELABELLED)
 const assertSameGeometry = (actual, expected, message) => {
   assert.ok(expected.length > 10, 'the page is empty')
   assert.deepEqual(actual.filter((g, i) => g !== expected[i]), [], message)
@@ -364,15 +367,15 @@ const FEATURES = {
   },
 
   async hydration(run, shot) {
-    const shifts = page => page.evaluate(() => new Promise(done => {
-      const seen = []
-      new PerformanceObserver(list => seen.push(...list.getEntries().map(e => `${e.value.toFixed(3)} at ${Math.round(e.startTime)}ms: ${e.sources.map(s => `${s.node?.textContent?.slice(0, 20)} y ${s.previousRect.y} to ${s.currentRect.y}, h ${s.previousRect.height} to ${s.currentRect.height}`).join('; ')}`))).observe({ type: 'layout-shift', buffered: true })
+    const shifts = page => page.evaluate(relabelled => new Promise(done => {
+      const seen = [], expected = e => e.sources.length && e.sources.every(s => s.node?.parentElement?.closest('article')?.getAttribute('aria-label') === relabelled && s.node.parentElement.closest('button'))
+      new PerformanceObserver(list => seen.push(...list.getEntries().filter(e => !expected(e)).map(e => `${e.value.toFixed(3)} at ${Math.round(e.startTime)}ms: ${e.sources.map(s => `${s.node?.textContent?.slice(0, 20)} y ${s.previousRect.y} to ${s.currentRect.y}, h ${s.previousRect.height} to ${s.currentRect.height}`).join('; ')}`))).observe({ type: 'layout-shift', buffered: true })
       setTimeout(done, 100, seen)
-    }))
+    }), RELABELLED)
     assert.match(readFileSync(join(run, 'app/streamed.html'), 'utf8'), /Loading\.[^]*<div hidden/, 'streamed.html was not streamed')
-    for (const [file, size] of [['index.html'], ['edges.html'], ['streamed.html'], ['index.html', NARROW], ['edges.html', NARROW]]) {
-      const label = `${file}${size ? ', resized before hydration' : ''}`
-      await withPage(run, { open: serve(run, { file }) }, async (page, _, { hydrate }, errors) => {
+    for (const [file, size, viewport = WIDE] of [['index.html'], ['index.html', undefined, TALL], ['edges.html'], ['streamed.html'], ['index.html', NARROW], ['edges.html', NARROW]]) {
+      const label = `${file}${size ? ', resized before hydration' : ''}${viewport === TALL ? ', every post in the window' : ''}`
+      await withPage(run, { viewport, open: serve(run, { file }) }, async (page, _, { hydrate }, errors) => {
         if (size) await page.setViewportSize(size)
         if (file === 'streamed.html') await post(page, 'Forced below').more.waitFor()
         await painted(page)
