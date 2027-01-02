@@ -3,6 +3,11 @@
 export const SR_ONLY = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
 export const FOCUSABLE = 'a[href], button, input, select, textarea, iframe, [tabindex], [contenteditable="true"]'
 
+/* the web fonts in use when a post was last measured on document.fonts.ready: another look is due once they differ.
+   The ResizeObserver's measurements don't count, so a font that changes the width too still gets its look */
+export const loadedFonts = () => [...document.fonts ?? []].filter(f => f.status === 'loaded')
+export const sameFonts = (a, b) => a.length === b?.length && a.every((f, i) => f === b[i])
+
 /* a range from the start of el to the first character below y (client coordinates) */
 export function rangeAbove(el, y) {
   const out = document.createRange()

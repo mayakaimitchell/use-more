@@ -11,6 +11,10 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },
+    "./server": {
+      "types": "./src/server.d.ts",
+      "default": "./src/server.js"
+    },
     "./label.css": "./src/label.css",
     "./package.json": "./package.json"
   },
@@ -50,6 +54,7 @@
   "homepage": "https://github.com/mayakaimitchell/use-more#readme",
   "license": "MIT",
   "scripts": {
+    "build:prepaint": "node scripts/build-prepaint.mjs",
     "test": "node --test"
   }
 }
