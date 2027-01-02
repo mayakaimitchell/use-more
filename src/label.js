@@ -595,7 +595,7 @@ export function attachLabel(el, firstTrigger, options = {}) {
     const p = plan(m, { ...opts, trigger: size(trigger, k, m.lh), prev: current?.placement })
     const b = p && less ? planCollapse(m, { trigger: size(less, k, m.lh), prev: back?.placement, placement: opts.placement }) : null
     const col = m.contentRight - m.contentLeft
-    fonts = loadedFonts()
+    fonts ??= loadedFonts()
     last = sig()   // what this layout is for, so a font that resized the button too isn't laid out twice
     return { p, b, col, end: endsParent(el), off: { x: el.offsetLeft, y: el.offsetTop }, frag: p && !state.open ? copyOf(p) : null }
   }
@@ -750,11 +750,14 @@ export function attachLabel(el, firstTrigger, options = {}) {
   watch(el, onResize)
   const mo = new MutationObserver(() => layout())
   mo.observe(el, { childList: true, subtree: true, characterData: true })
-  // once per font, though both of these fire for it, and a font that changes the width is already seen by onResize
-  let fonts
-  const onFonts = () => { if (!sameFonts(loadedFonts(), fonts)) layout() }
-  document.fonts?.addEventListener('loadingdone', onFonts)
-  document.fonts?.ready.then(onFonts)   // a no-op once destroyed
+  let fonts = pre?.fonts
+  const onFonts = () => document.fonts.ready.then(() => {   // once per batch, though loadingdone fires for it too
+    const now = loadedFonts()
+    if (sameFonts(now, fonts)) return
+    fonts = now
+    layout()   // a no-op once destroyed
+  })
+  if (document.fonts) { document.fonts.addEventListener('loadingdone', onFonts); onFonts() }
 
   function setTrigger(b) {
     b ??= null

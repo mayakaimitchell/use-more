@@ -25,8 +25,8 @@ function cut(id, lines, maxChars, grace, placement) {
     roots.set(root, { basePad: px(paddingBottom), isStatic: position === 'static' })
   }
   const { basePad, isStatic } = roots.get(root)
-  const post = { trigger, margin: px(cs.marginBottom), nat: 0, wrapped: false, shown: false, clicked: false, release }
-  let width = 0, ends = true, fonts, waiting = false, released = false
+  const post = { trigger, margin: px(cs.marginBottom), nat: 0, wrapped: false, shown: false, fonts: null, clicked: false, release }
+  let width = 0, ends = true, released = false
 
   const held = new Map()   // element → the animation that holds its styles
   function hold(node, css) {
@@ -59,7 +59,7 @@ function cut(id, lines, maxChars, grace, placement) {
     const m = measure(el, { chars: maxChars != null }), k = scaleOf(el)
     const at = { x: el.offsetLeft, y: el.offsetTop }, col = m.contentRight - m.contentLeft
     const size = sizeOf(trigger, k, m.lh)
-    fonts = loadedFonts()
+    post.fonts ??= loadedFonts()
     const decide = () => plan(m, { lines, maxChars, grace, placement, trigger: size })
     let p = decide()
     post.nat = size.width
@@ -71,15 +71,16 @@ function cut(id, lines, maxChars, grace, placement) {
     }
     post.shown = p != null
     draw(p, at, post.wrapped ? col : 0)
-    if (!waiting && document.fonts?.status === 'loading') {
-      waiting = true
-      // a font that changed the width too has been seen by the observer
-      document.fonts.ready.then(() => { if (!released && !sameFonts(loadedFonts(), fonts)) recut() })
-    }
   }
 
   const check = () => { if (!released && (el.offsetWidth !== width || (width && ends && !endsParent(el)))) recut() }
   const resized = new ResizeObserver(check)
+  const onFonts = () => document.fonts.ready.then(() => {
+    const now = loadedFonts()
+    if (released || !width || sameFonts(now, post.fonts)) return
+    post.fonts = now
+    recut()
+  })
   // the parser hasn't reached what follows the post in its parent yet. And a part that React streamed in waits in a
   // hidden element, then is moved out: the ResizeObserver would be in time for the paint, but Chrome counts the cut it
   // makes as a layout shift. This one runs before the layout
@@ -88,6 +89,7 @@ function cut(id, lines, maxChars, grace, placement) {
     released = true
     resized.disconnect()
     moved.disconnect()
+    document.fonts?.removeEventListener('loadingdone', onFonts)
     for (const a of held.values()) a.cancel()
     posts.delete(el)
     roots.delete(root)
@@ -98,6 +100,7 @@ function cut(id, lines, maxChars, grace, placement) {
   recut()
   resized.observe(el)
   moved.observe(root, { childList: true })
+  if (document.fonts) { document.fonts.addEventListener('loadingdone', onFonts); onFonts() }
   if (waitingRoom) moved.observe(waitingRoom, { childList: true, attributes: true })
 }
 
