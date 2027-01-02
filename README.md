@@ -110,7 +110,16 @@ Your own `onClick` on a button still runs, and calling `toggle()` from it doesn'
 
 ## First paint
 
-Import `use-more/label.css` once. Before the script has measured (server-rendered HTML, or the frame before hydration), it shows the text at `lines` lines and holds the button's row, so nothing flashes open and the page doesn't jump when the script takes over. If your text element uses `box-sizing: border-box` with vertical padding, set `--more-pad` to that padding.
+Import `use-more/label.css` once. Before the script has measured (server-rendered HTML, or the frame before hydration), it shows the text at `lines` lines, so nothing flashes open. It holds the button's row only under text that runs past `lines`.
+
+Without `maxChars`, the page doesn't jump when the script takes over if the button goes below, or if the text is too short to cut. For this, render the button directly after the text and under it, not beside it in a flex row, and give both the same line height.
+
+CSS can't measure where a line ends or count characters, so two kinds of post still get shorter at that moment:
+
+- **The button fits inline.** The row held for it goes away. Use `placement: 'below'` to avoid this.
+- **`maxChars` cuts above `lines`.** The lines between the two cuts go away.
+
+If your text element uses `box-sizing: border-box` with vertical padding, set `--more-pad` to that padding.
 
 The CSS also prints the whole text, with no buttons.
 
