@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -26,14 +26,15 @@ const FIRST_PAINT = [
   { name: 'Max chars', button: 'cut by maxChars' },
 ]
 
-function launch() {
+export function launch() {
   const run = mkdtempSync(join(tmpdir(), 'verify-use-more-'))
   const app = join(run, 'app')
   console.error(`run directory: ${run}`)
   const sh = (cmd, args, cwd = app) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
   cpSync(join(SKILL, 'app'), app, { recursive: true })
   const [{ filename }] = JSON.parse(sh('npm', ['pack', '--json', '--pack-destination', run], REPO))
-  sh('npm', ['install', '--no-audit', '--no-fund', join(run, filename)])
+  sh('npm', ['ci', '--no-audit', '--no-fund'])
+  sh('npm', ['install', '--no-save', '--no-audit', '--no-fund', join(run, filename)])
   const build = (entry, ...flags) => sh(join(app, 'node_modules/.bin/esbuild'), [entry, '--bundle', '--jsx=automatic', '--log-level=warning', ...flags])
   build('client.jsx', '--outfile=client.js')
   build('server.jsx', '--platform=node', '--outfile=server.cjs')
@@ -42,6 +43,7 @@ function launch() {
     cpSync(join(app, `node_modules/@fontsource/inter/files/inter-latin-${weight}-normal.woff2`), join(app, file))
   }
   console.log(run)
+  return run
 }
 
 async function withPage(run, { open = page => page.goto(pathToFileURL(join(run, 'app/index.html')).href), ...options }, fn) {
@@ -95,12 +97,14 @@ const photograph = async (page, path) => {
 // this post's app picks its label from more.endsSentence, which only React can do: its button may change width
 const RELABELLED = 'CJK sentence, limit at a line end'
 
+const boxes = page => page.evaluate(relabelled => [...document.querySelectorAll('h1, h2, p, button, article, footer')].map(e => {
+  const { x, y, width, height } = e.getBoundingClientRect()
+  const exempt = e.tagName === 'BUTTON' && e.closest('article')?.getAttribute('aria-label') === relabelled
+  return { name: `${e.closest('[aria-label]')?.getAttribute('aria-label') ?? ''} ${e.tagName}`, x, y: y + scrollY, width: exempt ? null : width, height, shown: getComputedStyle(e).visibility === 'visible' }
+}), RELABELLED)
 // where everything a reader sees is, to compare two moments of one page
-const geometry = page => page.evaluate(relabelled => [...document.querySelectorAll('h1, h2, p, button, article, footer')].map(e => {
-  const { x, y, width, height } = e.getBoundingClientRect(), shown = getComputedStyle(e).visibility === 'visible'
-  const size = e.tagName === 'BUTTON' && e.closest('article')?.getAttribute('aria-label') === relabelled ? height : `${width} by ${height}`
-  return shown && `${e.closest('[aria-label]')?.getAttribute('aria-label') ?? ''} ${e.tagName} at ${x},${y + scrollY}, ${size}`
-}).filter(Boolean), RELABELLED)
+const geometryOf = boxes => boxes.filter(b => b.shown).map(b => `${b.name} at ${b.x},${b.y}, ${b.width === null ? b.height : `${b.width} by ${b.height}`}`)
+const geometry = async page => geometryOf(await boxes(page))
 const assertSameGeometry = (actual, expected, message) => {
   assert.ok(expected.length > 10, 'the page is empty')
   assert.deepEqual(actual.filter((g, i) => g !== expected[i]), [], message)
@@ -189,7 +193,39 @@ const assertInline = (box, last) => {
 }
 const assertBelow = (box, last) => assert.ok(box.y >= last.bottom, 'the button is not under the last line')
 
-const FEATURES = {
+// how far a box went: the largest distance of its four edges, so one that only grows has moved too
+const distance = (from, to) => {
+  const edges = ({ x, y, width, height }) => [x, y, x + (width ?? 0), y + height], was = edges(from)
+  return Math.max(...edges(to).map((edge, i) => Math.abs(edge - was[i])))
+}
+
+const SERVER_RENDERED = ['index.html', 'edges.html', 'streamed.html']
+// each page from its first paint until React has hydrated it. judge() hydrates, then throws what is wrong or returns
+// what is right. Its assertions are assert.ok: the others add a diff to the message, and this prints a line per page
+const throughHydration = async (run, feature, files, judge) => {
+  const wrong = []
+  for (const file of files) {
+    const photo = when => join(run, 'evidence', feature, `${slug(file)}-${when}.png`)
+    const headers = file === 'csp.html' ? { 'content-security-policy': POLICY } : {}
+    try {
+      let right
+      await withPage(run, { open: serve(run, { file, headers }) }, async (page, _, { hydrate }, errors) => {
+        // the article, not its button, which a missing pre-paint script would never show
+        if (file === 'streamed.html') await post(page, 'Forced below').article.waitFor()
+        await painted(page)
+        await photograph(page, photo('before'))
+        right = await judge(page, async () => { await hydrate(); await photograph(page, photo('after')) }, errors)
+      })
+      console.log(`  ok    ${file}: ${right}`)
+    } catch (e) {
+      console.log(`  WRONG ${file}: ${e.message}`)
+      wrong.push(`${file}: ${e.message}`)
+    }
+  }
+  assert.ok(!wrong.length, wrong.join('\n'))
+}
+
+export const FEATURES = {
   async 'show-more'(run, shot) {
     for (const how of ['click', 'Enter', 'Space']) {
       await withPage(run, {}, async page => {
@@ -570,22 +606,60 @@ const FEATURES = {
       console.log(`  ok    control, without the option: ${blocked.length} scripts blocked, and the post still works once React hydrates`)
     })
   },
+
+  async 'first-paint-movement'(run) {
+    await throughHydration(run, 'first-paint-movement', SERVER_RENDERED, async (page, hydrate) => {
+      const before = await boxes(page), expected = geometryOf(before)
+      assert.ok(expected.length > 10, 'the page is empty')
+      await hydrate()
+      const after = await boxes(page)
+      const moved = before.flatMap((b, i) => b.shown && after[i]?.shown ? distance(b, after[i]) : []).filter(Boolean)
+      const blinked = before.filter((b, i) => b.shown !== after[i]?.shown)
+      assert.ok(isDeepStrictEqual(geometryOf(after), expected), `${moved.length} elements moved, by up to ${Math.max(0, ...moved)}px, and ${blinked.length} appeared or vanished`)
+      return `${expected.length} elements in place`
+    })
+  },
+
+  async cls(run) {
+    await throughHydration(run, 'cls', SERVER_RENDERED, async (page, hydrate) => {
+      await hydrate()
+      const score = await page.evaluate(() => new Promise(done => {
+        let sum = 0
+        new PerformanceObserver(list => { for (const e of list.getEntries()) if (!e.hadRecentInput) sum += e.value }).observe({ type: 'layout-shift', buffered: true })
+        setTimeout(() => done(sum), 100)
+      }))
+      assert.ok(score === 0, `the layout-shift score is ${score}`)
+      return `the layout-shift score is ${score}`
+    })
+  },
+
+  async 'hydration-warnings'(run) {
+    await throughHydration(run, 'hydration-warnings', [...SERVER_RENDERED, 'csp.html', 'late-font.html', 'two-fonts.html'], async (page, hydrate, errors) => {
+      await hydrate()
+      assert.ok(!errors.length, errors.join('\n'))
+      return '0 console warnings or errors'
+    })
+  },
+}
+
+// one feature's check, with a fresh directory for its evidence
+export async function check(run, name) {
+  const dir = join(run, 'evidence', name)
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  await FEATURES[name](run, async (page, article, label) => {
+    await article.screenshot({ path: join(dir, `${label}.png`) })
+    writeFileSync(join(dir, `${label}.aria.txt`), `${await article.ariaSnapshot()}\n`)
+  })
+  return dir
 }
 
 async function drive(run, only) {
   assert.ok(!only || Object.hasOwn(FEATURES, only), `unknown feature ${only}: use ${Object.keys(FEATURES).join(', ')}`)
   await doctor(run)
   for (const name of only ? [only] : Object.keys(FEATURES)) {
-    const dir = join(run, 'evidence', name)
-    rmSync(dir, { recursive: true, force: true })
-    mkdirSync(dir, { recursive: true })
-    const shot = async (page, article, label) => {
-      await article.screenshot({ path: join(dir, `${label}.png`) })
-      writeFileSync(join(dir, `${label}.aria.txt`), `${await article.ariaSnapshot()}\n`)
-    }
     try {
-      await FEATURES[name](run, shot)
-      console.log(`PASS ${name}  ${dir}`)
+      console.log(`PASS ${name}  ${await check(run, name)}`)
     } catch (e) {
       process.exitCode = 1
       console.log(`FAIL ${name}  ${e.message}`)
@@ -593,16 +667,18 @@ async function drive(run, only) {
   }
 }
 
-function cleanup(run) {
+export function cleanup(run) {
   rmSync(join(run, 'app'), { recursive: true, force: true })
   for (const f of readdirSync(run)) if (f.endsWith('.tgz')) rmSync(join(run, f))
   console.log(`evidence kept: ${join(run, 'evidence')}`)
 }
 
-const [command, dir, feature] = process.argv.slice(2)
-const commands = { launch, doctor, drive, cleanup }
-if (!Object.hasOwn(commands, command) || (command !== 'launch' && !dir?.includes('verify-use-more-'))) {
-  console.error('usage: verify.mjs launch | doctor <run> | drive <run> [feature] | cleanup <run>')
-  process.exit(2)
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, dir, feature] = process.argv.slice(2)
+  const commands = { launch, doctor, drive, cleanup }
+  if (!Object.hasOwn(commands, command) || (command !== 'launch' && !dir?.includes('verify-use-more-'))) {
+    console.error('usage: verify.mjs launch | doctor <run> | drive <run> [feature] | cleanup <run>')
+    process.exit(2)
+  }
+  await commands[command](dir && resolve(dir), feature)
 }
-await commands[command](dir && resolve(dir), feature)
