@@ -367,11 +367,11 @@ const FEATURES = {
   },
 
   async hydration(run, shot) {
-    const shifts = page => page.evaluate(relabelled => new Promise(done => {
+    const shifts = (page, relabelled) => page.evaluate(relabelled => new Promise(done => {
       const seen = [], expected = e => e.sources.length && e.sources.every(s => s.node?.parentElement?.closest('article')?.getAttribute('aria-label') === relabelled && s.node.parentElement.closest('button'))
       new PerformanceObserver(list => seen.push(...list.getEntries().filter(e => !expected(e)).map(e => `${e.value.toFixed(3)} at ${Math.round(e.startTime)}ms: ${e.sources.map(s => `${s.node?.textContent?.slice(0, 20)} y ${s.previousRect.y} to ${s.currentRect.y}, h ${s.previousRect.height} to ${s.currentRect.height}`).join('; ')}`))).observe({ type: 'layout-shift', buffered: true })
       setTimeout(done, 100, seen)
-    }), RELABELLED)
+    }), relabelled)
     assert.match(readFileSync(join(run, 'app/streamed.html'), 'utf8'), /Loading\.[^]*<div hidden/, 'streamed.html was not streamed')
     for (const [file, size, viewport = WIDE] of [['index.html'], ['index.html', undefined, TALL], ['edges.html'], ['streamed.html'], ['index.html', NARROW], ['edges.html', NARROW]]) {
       const label = `${file}${size ? ', resized before hydration' : ''}${viewport === TALL ? ', every post in the window' : ''}`
@@ -379,14 +379,16 @@ const FEATURES = {
         if (size) await page.setViewportSize(size)
         if (file === 'streamed.html') await post(page, 'Forced below').more.waitFor()
         await painted(page)
-        const moved = await shifts(page)
+        // only the tall window shows the post whose button may change width
+        const relabelled = viewport === TALL ? RELABELLED : undefined
+        const moved = await shifts(page, relabelled)
         const before = await geometry(page)
         await photograph(page, join(run, 'evidence/hydration', `${slug(label)}-before.png`))
         await hydrate()
         assert.deepEqual(await page.evaluate(() => document.getAnimations().length), 0, `${label}: something animates when React hydrates`)
         assertSameGeometry(await geometry(page), before, `${label}: something moved when React hydrated`)
         await photograph(page, join(run, 'evidence/hydration', `${slug(label)}-after.png`))
-        assert.deepEqual(await shifts(page), moved, `${label}: the browser saw a layout shift when React hydrated`)
+        assert.deepEqual(await shifts(page, relabelled), moved, `${label}: the browser saw a layout shift when React hydrated`)
         if (!size) assert.deepEqual(moved, [], `${label}: the browser saw a layout shift before React hydrated`)
         assert.deepEqual(errors, [], `${label}: the console has warnings or errors`)
         console.log(`  ok    ${label}: ${before.length} elements in place, 0 layout shifts at hydration, 0 console warnings`)

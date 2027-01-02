@@ -26,5 +26,5 @@ Preconditions: the baseline. The pages are `index.html`, `edges.html`, and `stre
 ## Gotchas
 
 - Full-page screenshots make Chrome resize the window to 1 by 1 and back, which counts as a layout shift. Use `photograph()` while shifts are being watched.
-- `CJK sentence, limit at a line end` drops the ellipsis from its label through `more.endsSentence`. Its button changes width when React hydrates, so the check ignores that one width.
+- `CJK sentence, limit at a line end` drops the ellipsis from its label through `more.endsSentence`. Its button changes width when React hydrates, so the check ignores that one width. In the tall window the button is on screen, so the check also ignores a layout shift there if that button is its only source.
 - React 18 warns about fewer mismatches, so the second control fails there.
