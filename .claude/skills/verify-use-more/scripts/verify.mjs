@@ -13,6 +13,12 @@ const REPO = resolve(SKILL, '../../..')
 const WIDE = { width: 800, height: 900 }
 const NARROW = { width: 440, height: 900 }
 const LINE = 24
+const FIRST_PAINT = [
+  { name: 'Forced below', button: 'button below' },
+  { name: 'Auto placement', button: 'button inline' },
+  { name: 'Short', button: 'too short to cut' },
+  { name: 'Max chars', button: 'cut by maxChars' },
+]
 
 function launch() {
   const run = mkdtempSync(join(tmpdir(), 'verify-use-more-'))
@@ -97,6 +103,21 @@ const linesOf = text => text.evaluate(p => {
   return lines.map(({ text, seen }) => ({ text, seen }))
 })
 
+// hit testing skips what overflow or clip-path hides, so this finds the words on screen even outside the text's box
+const readable = async text => {
+  await text.scrollIntoViewIfNeeded()
+  return text.evaluate(p => {
+    const range = document.createRange(), node = p.firstChild
+    return [...node.data.matchAll(/\S+/g)].filter(m => {
+      range.setStart(node, m.index)
+      range.setEnd(node, m.index + m[0].length)
+      const r = range.getBoundingClientRect()
+      return p.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+    }).map(m => m[0]).join(' ')
+  })
+}
+
+const slug = name => name.toLowerCase().replaceAll(' ', '-')
 const settled = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'))
 const assertUnmoved = (before, after) => {
   const moved = before.seen.filter((w, i) => w.x !== after.seen[i].x || w.y !== after.seen[i].y)
@@ -226,26 +247,37 @@ const FEATURES = {
   },
 
   async 'first-paint'(run, shot) {
-    let before
+    const before = {}, wrong = []
     await withPage(run, { javaScriptEnabled: false }, async page => {
-      const { article, text, more } = post(page, 'Forced below')
-      const box = await text.boundingBox()
-      assert.equal(box.height, 2 * LINE, 'the text is not held at two lines before the script runs')
-      assert.equal(await more.count(), 0, 'Show more is offered before the script runs')
-      before = (await article.boundingBox()).height
-      await shot(page, article, 'no-script')
+      assert.equal((await post(page, 'Forced below').text.boundingBox()).height, 2 * LINE, 'the text is not held at two lines before the script runs')
+      for (const { name } of FIRST_PAINT) {
+        const { article, text, more } = post(page, name)
+        assert.equal(await more.count(), 0, `${name} offers Show more before the script runs`)
+        before[name] = { height: (await article.boundingBox()).height, words: await readable(text) }
+        await shot(page, article, `${slug(name)}-no-script`)
+      }
     })
     await withPage(run, {}, async page => {
+      await post(page, 'Forced below').more.waitFor()
+      for (const { name, button } of FIRST_PAINT) {
+        const { article, text } = post(page, name)
+        const was = before[name], height = (await article.boundingBox()).height
+        const ok = height === was.height
+        console.log(`  ${ok ? 'ok   ' : 'WRONG'} ${name} (${button}): ${was.height}px before the script, ${height}px after`)
+        if (!ok) wrong.push(name)
+        await shot(page, article, `${slug(name)}-hydrated`)
+      }
+      for (const name of ['Forced below', 'Auto placement', 'Short']) {
+        assert.equal(before[name].words, await readable(post(page, name).text), `${name} shows other words before the script runs`)
+      }
       const { article, text, more } = post(page, 'Forced below')
-      await more.waitFor()
-      assert.equal((await article.boundingBox()).height, before, 'the post changed height when the script took over')
-      await shot(page, article, 'hydrated')
       await page.emulateMedia({ media: 'print' })
       const printed = await look(text)
       assert.equal(printed.seen.length, printed.total, 'print cuts the text')
       assert.equal(await more.count(), 0, 'print shows the button')
       await shot(page, article, 'print')
     })
+    assert.deepEqual(wrong, [], 'posts changed height when the script took over')
   },
 }
 
