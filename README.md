@@ -153,6 +153,7 @@ Then render `more.script` after the button in each post, in the same parent:
 - **A label that depends on `endsSentence`.** The server can't know where the cut falls, so the label can change when React hydrates, and the button's width changes with it. If the new label fits on the line and the old one didn't, or the other way round, the button also moves. Keep one label to avoid this.
 - **Browsers.** Only Chrome is tested. Safari and Firefox are not.
 - **React 18.** It works with React 18.3.1. In development with `StrictMode`, React 18 attaches each post twice, so the button fades in again when React hydrates. Production builds don't do this.
+- **Script cost.** On a page of 200 posts, parsing takes about 178 ms with the pre-paint scripts and 19 ms without them (Chrome, median of 11 loads). First paint is unchanged.
 
 ### Content Security Policy
 
