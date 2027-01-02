@@ -40,6 +40,20 @@ export const LABEL_CSS = `[data-more-lines]:not([data-more-ready]) {
 @supports not (height: 1lh) {
   [data-more-lines]:not([data-more-ready]) { max-height: calc(var(--more-lines, 3) * var(--more-lh, 1.5em) + var(--more-pad, 0px)); }
 }
+/* text that fits in --more-lines gets no row: the box is one line shorter than its text, so a short text's last
+   line fills the trigger's row, and a longer one is still cut at --more-lines */
+@supports (height: 1lh) and (clip-path: polygon(0 0) content-box) and selector(:has(+ *)) {
+  @media not print {
+    [data-more-lines]:not([data-more-ready]):has(+ [data-more-trigger]) {
+      overflow-clip-margin: content-box 1lh;
+      clip-path: polygon(-100vw -100vh, 200vw -100vh, 200vw calc(var(--more-lines, 3) * 1lh), -100vw calc(var(--more-lines, 3) * 1lh)) content-box;
+    }
+    [data-more-lines]:not([data-more-ready]):has(+ [data-more-trigger])::after { content: ''; display: block; height: 1px; margin-top: calc(-1lh - 1px); }
+    @supports not (overflow-clip-margin: content-box 1lh) {
+      [data-more-lines]:not([data-more-ready]):has(+ [data-more-trigger]) { overflow: visible; }
+    }
+  }
+}
 [data-more-lines]:not([data-more-ready]) ~ [data-more-trigger] { visibility: hidden; }
 [data-more-collapse] { visibility: hidden; }
 
